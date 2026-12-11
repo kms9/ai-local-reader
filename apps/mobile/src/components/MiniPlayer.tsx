@@ -4,6 +4,7 @@ import type { PlaybackSnapshot } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import type { SleepTimerMode } from "local-media-tts";
 import { formatDurationMs } from "../types";
+import { AppIcon } from "./AppIcons";
 
 interface MiniPlayerProps {
   playback: PlaybackSnapshot;
@@ -15,6 +16,10 @@ interface MiniPlayerProps {
   onClose: () => void;
 }
 
+/**
+ * WeChat-Read style compact bottom-attached MiniPlayer (~56dp).
+ * Rendered only on Materials tab (and in Document Workspace when playing a different item).
+ */
 export function MiniPlayer({
   playback,
   sleepTimerMode = "off",
@@ -39,9 +44,9 @@ export function MiniPlayer({
 
   const timerBadge =
     sleepTimerMode === "fixed" && sleepTimerRemainingMs > 0
-      ? ` · ⏱ ${formatDurationMs(sleepTimerRemainingMs)}`
+      ? ` · 定时 ${formatDurationMs(sleepTimerRemainingMs)}`
       : sleepTimerMode === "end_of_segment"
-        ? " · ⏱ 本段后停"
+        ? " · 本段后停"
         : "";
 
   const subtitle = isExternalAudio
@@ -49,118 +54,118 @@ export function MiniPlayer({
         playback.audioDurationMs > 0 ? formatDurationMs(playback.audioDurationMs) : "--:--"
       } · ${playback.playbackSpeed.toFixed(2).replace(/\.00$/, ".0")}x${timerBadge}`
     : playback.isBuffering
-      ? `离线合成缓冲中 · ${playback.playbackSpeed}x${timerBadge}`
+      ? `正在缓冲 · ${playback.playbackSpeed}x${timerBadge}`
       : `第 ${playback.currentSegmentIndex + 1} / ${Math.max(1, playback.totalSegments)} 段 · ${playback.playbackSpeed}x${
           playback.currentHeading ? ` · ${playback.currentHeading}` : ""
         }${timerBadge}`;
 
   return (
-    <View style={[styles.wrap, { backgroundColor: palette.bg }]}>
-      <Pressable
-        onPress={onExpand}
-        style={[
-          styles.card,
-          {
-            backgroundColor: palette.surfaceElevated,
-            borderColor: palette.border
-          }
-        ]}
-      >
-        <View style={[styles.progressTrack, { backgroundColor: palette.surfaceMuted }]}>
-          <View
-            style={[
-              styles.progressFill,
-              {
-                backgroundColor: palette.accent,
-                width: `${Math.round(progressRatio * 100)}%`
-              }
-            ]}
+    <Pressable
+      onPress={onExpand}
+      style={[
+        styles.bar,
+        {
+          backgroundColor: palette.surfaceElevated,
+          borderTopColor: palette.border
+        }
+      ]}
+    >
+      <View style={[styles.progressTrack, { backgroundColor: palette.surfaceMuted }]}>
+        <View
+          style={[
+            styles.progressFill,
+            {
+              backgroundColor: palette.accent,
+              width: `${Math.round(progressRatio * 100)}%`
+            }
+          ]}
+        />
+      </View>
+
+      <View style={styles.row}>
+        <View
+          style={[
+            styles.badge,
+            { backgroundColor: isExternalAudio ? palette.warningSoft : palette.accentSoft }
+          ]}
+        >
+          <AppIcon
+            name={isExternalAudio ? "music" : "headphones"}
+            size={17}
+            color={isExternalAudio ? palette.warning : palette.accent}
           />
         </View>
 
-        <View style={styles.row}>
-          <View style={[styles.badge, { backgroundColor: palette.accentSoft }]}>
-            <Text style={[styles.badgeIcon, { color: palette.accent }]}>
-              {isExternalAudio ? "♪" : "◉"}
-            </Text>
-          </View>
-
-          <View style={styles.meta}>
-            <Text numberOfLines={1} style={[styles.title, { color: palette.textPrimary }]}>
-              {playback.activeTitle || "正在播放"}
-            </Text>
-            <Text numberOfLines={1} style={[styles.subtitle, { color: palette.textSecondary }]}>
-              {subtitle}
-            </Text>
-          </View>
-
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onTogglePlay();
-            }}
-            hitSlop={8}
-            style={[styles.playBtn, { backgroundColor: palette.accent }]}
-          >
-            {playback.isBuffering ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Text style={styles.playBtnText}>{playback.isPlaying ? "❚❚" : "▶"}</Text>
-            )}
-          </Pressable>
-
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-            hitSlop={8}
-            style={[styles.closeBtn, { backgroundColor: palette.surfaceMuted }]}
-          >
-            <Text style={[styles.closeBtnText, { color: palette.textSecondary }]}>✕</Text>
-          </Pressable>
+        <View style={styles.meta}>
+          <Text numberOfLines={1} style={[styles.title, { color: palette.textPrimary }]}>
+            {playback.activeTitle || "正在播放"}
+          </Text>
+          <Text numberOfLines={1} style={[styles.subtitle, { color: palette.textSecondary }]}>
+            {subtitle}
+          </Text>
         </View>
-      </Pressable>
-    </View>
+
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation();
+            onTogglePlay();
+          }}
+          hitSlop={8}
+          accessibilityLabel={playback.isPlaying ? "暂停播放" : "继续播放"}
+          style={[styles.playBtn, { backgroundColor: palette.accent }]}
+        >
+          {playback.isBuffering ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : (
+            <AppIcon
+              name={playback.isPlaying ? "pause" : "play"}
+              size={14}
+              color="#FFFFFF"
+            />
+          )}
+        </Pressable>
+
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          hitSlop={8}
+          accessibilityLabel="关闭播放器"
+          style={styles.closeBtn}
+        >
+          <AppIcon name="close" size={14} color={palette.textMuted} />
+        </Pressable>
+      </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    paddingBottom: 6
-  },
-  card: {
-    borderRadius: 16,
-    borderWidth: 1,
-    overflow: "hidden",
-    elevation: 3
+  bar: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden"
   },
   progressTrack: {
-    height: 3,
+    height: 2.5,
     width: "100%"
   },
   progressFill: {
-    height: 3
+    height: 2.5
   },
   row: {
+    height: 54,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
     gap: 10
   },
   badge: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center"
-  },
-  badgeIcon: {
-    fontSize: 16,
-    fontWeight: "700"
   },
   meta: {
     flex: 1,
@@ -172,29 +177,19 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 11.5,
-    marginTop: 2
+    marginTop: 1.5
   },
   playBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center"
-  },
-  playBtnText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700"
   },
   closeBtn: {
     width: 28,
     height: 28,
-    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center"
-  },
-  closeBtnText: {
-    fontSize: 12,
-    fontWeight: "700"
   }
 });

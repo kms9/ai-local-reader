@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,17 +14,15 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import type { WorkspaceMode } from "@local-ai-reader/domain";
 import { THEME_PALETTES } from "@local-ai-reader/app-host";
+import { AppIcon, type AppIconName } from "./components/AppIcons";
 import { MiniPlayer } from "./components/MiniPlayer";
 import { QuickPasteModal } from "./components/Modals";
 import { AudioPlayerScreen } from "./screens/AudioPlayerScreen";
 import { DocumentWorkspaceScreen } from "./screens/DocumentWorkspaceScreen";
-import { FileBrowserScreen } from "./screens/FileBrowserScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
 import { SettingsScreen } from "./screens/SettingsScreen";
 import { useReaderController } from "./state/useReaderController";
-import type { ActiveOverlay, MainTab } from "./types";
-
-const APP_ICON = require("../assets/icon.png");
+import type { ActiveOverlay, MainTab, MobileReaderItem } from "./types";
 
 function ReaderShell() {
   const ctrl = useReaderController();
@@ -36,12 +33,14 @@ function ReaderShell() {
   const [browserPath, setBrowserPath] = useState<string>("");
   const [quickPasteFolder, setQuickPasteFolder] = useState<string | null>(null);
   const [loadingDocId, setLoadingDocId] = useState<string | null>(null);
+  const [librarySelectionMode, setLibrarySelectionMode] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
 
   const workspaceDirtyRef = useRef(false);
   const workspaceModeRef = useRef<WorkspaceMode>("read");
   const lastBackPressRef = useRef(0);
 
-  // Initialize file browser path when root changes
+  // Initialize directory browser path when root changes
   useEffect(() => {
     if (!browserPath || !ctrl.folders.some((f) => f.path === browserPath)) {
       setBrowserPath(ctrl.rootFolderPath);
@@ -49,9 +48,14 @@ function ReaderShell() {
   }, [ctrl.rootFolderPath, ctrl.folders, browserPath]);
 
   const openDocument = useCallback(
-    async (itemId: string, mode: WorkspaceMode = "read") => {
+    async (
+      itemId: string,
+      mode: WorkspaceMode = "read",
+      returnTo: "tab" | "audioPlayer" = "tab"
+    ) => {
       ctrl.markOpened(itemId, mode);
-      setOverlay({ type: "workspace", itemId, initialMode: mode });
+      setWorkspaceMenuOpen(false);
+      setOverlay({ type: "workspace", itemId, initialMode: mode, returnTo });
 
       const target = ctrl.items.find((i) => i.id === itemId);
       let loaded = target ?? null;
@@ -68,7 +72,7 @@ function ReaderShell() {
         if (ctrl.playback.activeItemId !== itemId) {
           void ctrl.playMarkdownFromSegment(
             itemId,
-            loaded.lastSegmentIndex ?? 0,
+            loaded.lastSegmentIndex ?? loaded.lastReadSegmentIndex ?? 0,
             loaded.markdownContent
           );
         }
@@ -76,6 +80,36 @@ function ReaderShell() {
     },
     [ctrl]
   );
+
+  const openPureListen = useCallback(() => {
+    setLibrarySelectionMode(false);
+    setOverlay({ type: "audioPlayer" });
+
+    // Pre-load standby SAF markdown content in background so TOC & subtitle show cleanly in Standby
+    const target = ctrl.playback.activeItemId
+      ? ctrl.items.find((i) => i.id === ctrl.playback.activeItemId)
+      : ctrl.standbyListenItem;
+    if (
+      target &&
+      target.kind === "markdown" &&
+      target.source === "saf" &&
+      target.markdownContent === undefined
+    ) {
+      void ctrl.ensureDocumentLoaded(target.id);
+    }
+  }, [ctrl]);
+
+  const openLastRead = useCallback(() => {
+    setLibrarySelectionMode(false);
+    const target = ctrl.standbyReadItem;
+    if (!target) {
+      ctrl.showToast("暂无可阅读文档，请先粘贴或新建笔记");
+      return;
+    }
+    const mode: WorkspaceMode =
+      ctrl.playback.activeItemId === target.id ? "voice" : "read";
+    void openDocument(target.id, mode, "tab");
+  }, [ctrl, openDocument]);
 
   const openExternalAudio = useCallback(
     async (itemId: string) => {
@@ -85,11 +119,26 @@ function ReaderShell() {
     [ctrl]
   );
 
+  const handleStartStandby = useCallback(
+    async (item: MobileReaderItem, explicitSegIdx?: number) => {
+      if (item.kind === "audio") {
+        await ctrl.playExternalAudio(item.id, item);
+        return;
+      }
+      const startSeg =
+        explicitSegIdx !== undefined
+          ? explicitSegIdx
+          : item.lastSegmentIndex ?? item.lastReadSegmentIndex ?? 0;
+      await ctrl.playMarkdownFromSegment(item.id, startSeg, item.markdownContent);
+    },
+    [ctrl]
+  );
+
   const handleCreateBlankDoc = useCallback(
     async (folderPath?: string) => {
       const created = await ctrl.createDocumentFromText("", folderPath, "未命名笔记");
       if (created) {
-        setOverlay({ type: "workspace", itemId: created.id, initialMode: "edit" });
+        setOverlay({ type: "workspace", itemId: created.id, initialMode: "edit", returnTo: "tab" });
       }
     },
     [ctrl]
@@ -99,7 +148,12 @@ function ReaderShell() {
     async (text: string, openMode: WorkspaceMode) => {
       const created = await ctrl.createDocumentFromText(text, quickPasteFolder ?? undefined);
       if (created) {
-        setOverlay({ type: "workspace", itemId: created.id, initialMode: openMode });
+        setOverlay({
+          type: "workspace",
+          itemId: created.id,
+          initialMode: openMode,
+          returnTo: "tab"
+        });
         if (openMode === "voice") {
           void ctrl.playMarkdownFromSegment(created.id, 0, created.markdownContent);
         }
@@ -116,7 +170,16 @@ function ReaderShell() {
     }
   }, [ctrl]);
 
-  // Full-screen edge-swipe BackHandler stack with 2-second double-back exit confirmation
+  const exitWorkspace = useCallback(() => {
+    setWorkspaceMenuOpen(false);
+    if (overlay.type === "workspace" && overlay.returnTo === "audioPlayer") {
+      setOverlay({ type: "audioPlayer" });
+    } else {
+      setOverlay({ type: "none" });
+    }
+  }, [overlay]);
+
+  // Full-screen edge-swipe BackHandler stack
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (quickPasteFolder !== null) {
@@ -132,20 +195,35 @@ function ReaderShell() {
               style: "destructive",
               onPress: () => {
                 workspaceDirtyRef.current = false;
-                setOverlay({ type: "none" });
+                exitWorkspace();
               }
             }
           ]);
           return true;
         }
-        setOverlay({ type: "none" });
+        // In pure reading mode, first edge-swipe Back reveals the reading menu;
+        // second Back (or tapping top-left "<") exits back to 资料 / 听.
+        if (workspaceModeRef.current !== "edit" && !workspaceMenuOpen) {
+          setWorkspaceMenuOpen(true);
+          return true;
+        }
+        exitWorkspace();
         return true;
       }
       if (overlay.type === "audioPlayer") {
         setOverlay({ type: "none" });
         return true;
       }
-      if (tab === "files" && browserPath && browserPath !== ctrl.rootFolderPath) {
+      if (tab === "library" && librarySelectionMode) {
+        setLibrarySelectionMode(false);
+        return true;
+      }
+      if (
+        tab === "library" &&
+        ctrl.librarySubTab === "directory" &&
+        browserPath &&
+        browserPath !== ctrl.rootFolderPath
+      ) {
         const parent = browserPath.split("/").slice(0, -1).join("/");
         setBrowserPath(parent || ctrl.rootFolderPath);
         return true;
@@ -157,7 +235,7 @@ function ReaderShell() {
 
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
-        return false; // allow system exit on second back press
+        return false;
       }
       lastBackPressRef.current = now;
       const tip = "再滑一次返回退出 Local AI MD Reader";
@@ -168,7 +246,16 @@ function ReaderShell() {
       return true;
     });
     return () => sub.remove();
-  }, [quickPasteFolder, overlay, tab, browserPath, ctrl]);
+  }, [
+    quickPasteFolder,
+    overlay,
+    workspaceMenuOpen,
+    exitWorkspace,
+    tab,
+    librarySelectionMode,
+    browserPath,
+    ctrl
+  ]);
 
   const workspaceItem =
     overlay.type === "workspace"
@@ -179,27 +266,92 @@ function ReaderShell() {
     return ctrl.getSpeechDocument(workspaceItem);
   }, [ctrl, workspaceItem]);
 
-  const activePlaybackItem = useMemo(() => {
-    if (!ctrl.playback.activeItemId) return null;
-    return ctrl.items.find((i) => i.id === ctrl.playback.activeItemId) ?? null;
-  }, [ctrl.items, ctrl.playback.activeItemId]);
+  const playerFocusItem = useMemo(() => {
+    if (ctrl.playback.activeItemId) {
+      return ctrl.items.find((i) => i.id === ctrl.playback.activeItemId) ?? null;
+    }
+    return ctrl.standbyListenItem;
+  }, [ctrl.items, ctrl.playback.activeItemId, ctrl.standbyListenItem]);
 
-  const activePlaybackSpeechDoc = useMemo(() => {
-    return ctrl.getSpeechDocument(activePlaybackItem);
-  }, [ctrl, activePlaybackItem]);
+  const playerFocusSpeechDoc = useMemo(() => {
+    return ctrl.getSpeechDocument(playerFocusItem);
+  }, [ctrl, playerFocusItem]);
+
+  const standbyPreview = useMemo(() => {
+    if (ctrl.playback.activeItemId || !ctrl.standbyListenItem) {
+      return { text: "", heading: "" };
+    }
+    const segIdx =
+      ctrl.standbyListenItem.lastSegmentIndex ??
+      ctrl.standbyListenItem.lastReadSegmentIndex ??
+      0;
+    const seg = playerFocusSpeechDoc?.segments[segIdx];
+    return {
+      text: seg?.spokenText ?? "",
+      heading: seg?.headingPath.at(-1) ?? ""
+    };
+  }, [ctrl.playback.activeItemId, ctrl.standbyListenItem, playerFocusSpeechDoc]);
 
   if (!ctrl.booted) {
     return (
       <SafeAreaView style={[styles.bootContainer, { backgroundColor: palette.bg }]}>
         <StatusBar style={ctrl.settings.readingTheme === "dark" ? "light" : "dark"} />
-        <Image source={APP_ICON} style={styles.bootIcon} />
-        <ActivityIndicator size="small" color={palette.accent} />
+        <ActivityIndicator size="large" color={palette.accent} />
         <Text style={[styles.bootText, { color: palette.textSecondary }]}>
           正在启动 Local AI MD Reader...
         </Text>
       </SafeAreaView>
     );
   }
+
+  // 4-slot bottom navigation bar (shown ONLY on 资料 & 设置; hidden in full-screen 读 & 听)
+  const navEntries: {
+    id: "library" | "read" | "listen" | "settings";
+    icon: AppIconName;
+    label: string;
+    active: boolean;
+    pulseDot?: boolean;
+    onPress: () => void;
+  }[] = [
+    {
+      id: "library",
+      icon: "library",
+      label: "资料",
+      active: tab === "library",
+      onPress: () => {
+        setLibrarySelectionMode(false);
+        setTab("library");
+      }
+    },
+    {
+      id: "read",
+      icon: "book",
+      label: "读",
+      active: false,
+      onPress: openLastRead
+    },
+    {
+      id: "listen",
+      icon: "headphones",
+      label: "听",
+      active: false,
+      pulseDot: ctrl.playback.isPlaying || ctrl.playback.isBuffering,
+      onPress: openPureListen
+    },
+    {
+      id: "settings",
+      icon: "settings",
+      label: "设置",
+      active: tab === "settings",
+      onPress: () => {
+        setLibrarySelectionMode(false);
+        setTab("settings");
+      }
+    }
+  ];
+
+  const hideShellChrome = tab === "library" && librarySelectionMode;
+  const showLibraryMiniPlayer = tab === "library" && !librarySelectionMode;
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: palette.bg }]} edges={["top", "bottom"]}>
@@ -213,12 +365,17 @@ function ReaderShell() {
           loadingContent={loadingDocId === workspaceItem.id}
           speechDoc={workspaceSpeechDoc}
           playback={ctrl.playback}
+          sleepTimerMode={ctrl.telemetry?.sleepTimerMode ?? "off"}
+          sleepTimerRemainingMs={ctrl.telemetry?.sleepTimerRemainingMs ?? 0}
+          wordAudioEntries={ctrl.wordAudioEntries}
           palette={palette}
           readingTheme={ctrl.settings.readingTheme}
           fontSize={ctrl.settings.fontSize}
           lineHeight={ctrl.settings.lineHeight}
           tapToPlay={ctrl.settings.policy.tapParagraphToPlay}
-          onBack={() => setOverlay({ type: "none" })}
+          menuOpen={workspaceMenuOpen}
+          onMenuOpenChange={setWorkspaceMenuOpen}
+          onBack={exitWorkspace}
           onModeChanged={(m) => ctrl.markOpened(workspaceItem.id, m)}
           onReadProgressChange={(idx, total) =>
             ctrl.updateReadProgress(workspaceItem.id, idx, total)
@@ -231,19 +388,35 @@ function ReaderShell() {
               `${workspaceItem.title}（副本）`
             );
             if (copy) {
-              setOverlay({ type: "workspace", itemId: copy.id, initialMode: "edit" });
+              setWorkspaceMenuOpen(false);
+              setOverlay({
+                type: "workspace",
+                itemId: copy.id,
+                initialMode: "edit",
+                returnTo: "tab"
+              });
               ctrl.showToast("已另存为新副本，双方改动均已保留");
             }
           }}
+          onReadClipboard={ctrl.readClipboardText}
           onPlayFromSegment={(segIdx, content) =>
             ctrl.jumpToSegment(workspaceItem.id, segIdx, content)
           }
           onTogglePlay={ctrl.togglePlayPause}
-          onStepSegment={ctrl.stepSegment}
-          onCycleSpeed={ctrl.setPlaybackSpeed}
-          onOpenImmersiveAudio={() => setOverlay({ type: "audioPlayer" })}
+          onStopPlayback={ctrl.stopPlayback}
+          onOpenImmersiveAudio={() => {
+            setWorkspaceMenuOpen(false);
+            setOverlay({ type: "audioPlayer" });
+          }}
+          onStartImmersiveFromSegment={(segIdx, content) => {
+            setWorkspaceMenuOpen(false);
+            ctrl.jumpToSegment(workspaceItem.id, segIdx, content);
+            setOverlay({ type: "audioPlayer" });
+          }}
           onChangeTheme={ctrl.setReadingTheme}
           onChangeTypography={ctrl.setTypography}
+          onAuditionWord={ctrl.auditionWordAudio}
+          onFixWord={ctrl.fixWordPronunciation}
           onDirtyChange={(dirty, m) => {
             workspaceDirtyRef.current = dirty;
             workspaceModeRef.current = m;
@@ -252,26 +425,39 @@ function ReaderShell() {
       ) : overlay.type === "audioPlayer" ? (
         <AudioPlayerScreen
           playback={ctrl.playback}
+          standbyItem={ctrl.standbyListenItem}
+          standbySegmentText={standbyPreview.text}
+          standbyHeading={standbyPreview.heading}
           currentSegmentText={ctrl.telemetry?.currentSegmentText ?? ""}
-          totalChars={ctrl.telemetry?.totalChars ?? activePlaybackItem?.charCount ?? 0}
-          toc={activePlaybackSpeechDoc?.headings ?? []}
+          totalChars={
+            ctrl.telemetry?.totalChars ??
+            playerFocusItem?.charCount ??
+            playerFocusSpeechDoc?.charCount ??
+            0
+          }
+          toc={playerFocusSpeechDoc?.headings ?? []}
           activeVoiceId={ctrl.settings.activeVoiceId}
           sleepTimerMode={ctrl.telemetry?.sleepTimerMode ?? "off"}
           sleepTimerRemainingMs={ctrl.telemetry?.sleepTimerRemainingMs ?? 0}
           lastSleepTimerMinutes={ctrl.settings.lastSleepTimerMinutes}
           showSubtitle={ctrl.settings.pureListenShowSubtitle}
           readingTheme={ctrl.settings.readingTheme}
+          wordAudioEntries={ctrl.wordAudioEntries}
           palette={palette}
           onCollapse={() => setOverlay({ type: "none" })}
-          onOpenSourceText={() => {
-            if (ctrl.playback.activeItemId && ctrl.playback.activeItemKind === "markdown") {
-              setOverlay({
-                type: "workspace",
-                itemId: ctrl.playback.activeItemId,
-                initialMode: "voice"
-              });
+          onOpenSourceText={(targetItemId) => {
+            const id = targetItemId ?? ctrl.playback.activeItemId ?? ctrl.standbyListenItem?.id;
+            if (!id) return;
+            const target = ctrl.items.find((i) => i.id === id);
+            if (target && target.kind === "markdown") {
+              void openDocument(
+                id,
+                ctrl.playback.activeItemId === id ? "voice" : "read",
+                "audioPlayer"
+              );
             }
           }}
+          onStartStandby={(item, segIdx) => void handleStartStandby(item, segIdx)}
           onTogglePlay={ctrl.togglePlayPause}
           onStepSegment={ctrl.stepSegment}
           onJumpToSegment={(segIdx) => {
@@ -283,11 +469,16 @@ function ReaderShell() {
           onSeekDeltaMs={ctrl.seekByDeltaMs}
           onSelectSpeed={ctrl.setPlaybackSpeed}
           onSelectVoice={ctrl.selectVoice}
+          onAuditionVoice={(vid) =>
+            void ctrl.previewVoice("你好，这是当前音色的离线试听效果。", vid)
+          }
           onSetSleepTimer={ctrl.setSleepTimer}
           onToggleSubtitle={ctrl.togglePureListenSubtitle}
           onToggleTheme={() =>
             ctrl.setReadingTheme(ctrl.settings.readingTheme === "dark" ? "light" : "dark")
           }
+          onAuditionWord={ctrl.auditionWordAudio}
+          onFixWord={ctrl.fixWordPronunciation}
         />
       ) : (
         <View style={styles.mainShell}>
@@ -295,48 +486,44 @@ function ReaderShell() {
             {tab === "library" && (
               <LibraryScreen
                 items={ctrl.items}
-                palette={palette}
-                safBound={Boolean(ctrl.safTreeUri)}
-                safRootName={ctrl.safRootName}
-                onBindSaf={() => void ctrl.pickDefaultDirectory()}
-                onOpenDocument={(id, m) => void openDocument(id, m)}
-                onOpenAudio={(id) => void openExternalAudio(id)}
-                onOpenQuickPaste={() => setQuickPasteFolder(ctrl.rootFolderPath)}
-                onCreateBlankDoc={() => void handleCreateBlankDoc(ctrl.rootFolderPath)}
-                onImportAudio={() => void handleImportAudio()}
-                onDeleteItem={(id) => void ctrl.deleteItem(id)}
-              />
-            )}
-
-            {tab === "files" && (
-              <FileBrowserScreen
                 folders={ctrl.folders}
-                items={ctrl.items}
+                subTab={ctrl.librarySubTab}
                 currentPath={browserPath}
                 rootFolderPath={ctrl.rootFolderPath}
+                activePlaybackItemId={ctrl.playback.activeItemId}
+                activePlaybackPlaying={ctrl.playback.isPlaying}
+                palette={palette}
                 safBound={Boolean(ctrl.safTreeUri)}
                 safRootName={ctrl.safRootName}
                 safScanning={ctrl.safScanning}
                 safPermissionLost={ctrl.safPermissionLost}
-                lastScanMs={ctrl.safScan?.scanDurationMs}
-                palette={palette}
+                selectionMode={librarySelectionMode}
+                onSubTabChange={ctrl.setLibrarySubTab}
                 onChangePath={setBrowserPath}
-                onPickDirectory={() => void ctrl.pickDefaultDirectory()}
+                onSelectionModeChange={setLibrarySelectionMode}
+                onBindSaf={() => void ctrl.pickDefaultDirectory()}
                 onRefreshDirectory={() => void ctrl.refreshSafDirectory()}
-                onCreateFolder={(parent, name) => void ctrl.createFolder(parent, name)}
-                onCreateBlankDoc={(folder) => void handleCreateBlankDoc(folder)}
-                onOpenQuickPaste={(folder) => setQuickPasteFolder(folder)}
-                onImportAudio={() => void handleImportAudio()}
-                onOpenDocument={(id, m) => void openDocument(id, m)}
+                onCreateFolder={(parent, name) => ctrl.createFolder(parent, name)}
+                onTogglePinFolder={ctrl.togglePinFolder}
+                onRenameFolder={(folderPath, newName) => ctrl.renameFolder(folderPath, newName)}
+                onDeleteFolder={(folderPath) => ctrl.deleteFolder(folderPath)}
+                onMoveItems={(ids, target) => ctrl.moveItemsToFolder(ids, target)}
+                onOpenDocument={(id, m) => void openDocument(id, m, "tab")}
                 onOpenAudio={(id) => void openExternalAudio(id)}
+                onOpenQuickPaste={(folder) => setQuickPasteFolder(folder ?? ctrl.rootFolderPath)}
+                onCreateBlankDoc={(folder) =>
+                  void handleCreateBlankDoc(folder ?? ctrl.rootFolderPath)
+                }
+                onImportAudio={() => void handleImportAudio()}
+                onTogglePinItems={ctrl.togglePinItems}
                 onDeleteItem={(id) => void ctrl.deleteItem(id)}
+                onBatchDeleteItems={ctrl.deleteItems}
               />
             )}
 
             {tab === "settings" && (
               <SettingsScreen
                 settings={ctrl.settings}
-                voiceModels={ctrl.voiceModels}
                 telemetry={ctrl.telemetry}
                 customPronunciations={ctrl.customPronunciations}
                 wordAudioEntries={ctrl.wordAudioEntries}
@@ -344,11 +531,12 @@ function ReaderShell() {
                 safRootName={ctrl.safRootName}
                 selfCheckText={ctrl.selfCheckText}
                 palette={palette}
-                onSelectModel={(id) => void ctrl.selectModel(id)}
                 onSelectVoice={ctrl.selectVoice}
-                onPreviewVoice={(txt) => void ctrl.previewVoice(txt)}
+                onPreviewVoice={(txt, vid) => void ctrl.previewVoice(txt, vid)}
                 onSaveCustomPronunciation={ctrl.saveCustomPronunciation}
-                onToggleCustomPronunciation={(id, en) => void ctrl.toggleCustomPronunciation(id, en)}
+                onToggleCustomPronunciation={(id, en) =>
+                  void ctrl.toggleCustomPronunciation(id, en)
+                }
                 onDeleteCustomPronunciation={(id) => void ctrl.removeCustomPronunciation(id)}
                 onInspectSanitized={ctrl.previewSanitizedText}
                 onUpdateWordAudioConfig={ctrl.updateWordAudioConfig}
@@ -366,64 +554,69 @@ function ReaderShell() {
             )}
           </View>
 
-          {/* Persistent MiniPlayer above bottom 3-tab bar -> always opens Pure-Listen screen */}
-          <MiniPlayer
-            playback={ctrl.playback}
-            sleepTimerMode={ctrl.telemetry?.sleepTimerMode ?? "off"}
-            sleepTimerRemainingMs={ctrl.telemetry?.sleepTimerRemainingMs ?? 0}
-            palette={palette}
-            onExpand={() => setOverlay({ type: "audioPlayer" })}
-            onTogglePlay={ctrl.togglePlayPause}
-            onClose={ctrl.stopPlayback}
-          />
+          {/* Compact MiniPlayer (ONLY on 资料 tab, NEVER on 设置 tab) + 4-Slot Bottom Nav */}
+          {!hideShellChrome && (
+            <>
+              {showLibraryMiniPlayer && (
+                <MiniPlayer
+                  playback={ctrl.playback}
+                  sleepTimerMode={ctrl.telemetry?.sleepTimerMode ?? "off"}
+                  sleepTimerRemainingMs={ctrl.telemetry?.sleepTimerRemainingMs ?? 0}
+                  palette={palette}
+                  onExpand={openPureListen}
+                  onTogglePlay={ctrl.togglePlayPause}
+                  onClose={ctrl.stopPlayback}
+                />
+              )}
 
-          {/* Bottom 3-Tab Navigation */}
-          <View
-            style={[
-              styles.bottomNav,
-              {
-                backgroundColor: palette.surface,
-                borderTopColor: palette.border
-              }
-            ]}
-          >
-            {(
-              [
-                { id: "library", icon: "▤", label: "资料库" },
-                { id: "files", icon: "◫", label: "文件" },
-                { id: "settings", icon: "⚙", label: "设置" }
-              ] as { id: MainTab; icon: string; label: string }[]
-            ).map((item) => {
-              const active = tab === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => setTab(item.id)}
-                  style={styles.navItem}
-                >
-                  <Text
-                    style={[
-                      styles.navIcon,
-                      { color: active ? palette.accent : palette.textMuted }
-                    ]}
+              <View
+                style={[
+                  styles.bottomNav,
+                  {
+                    backgroundColor: palette.surface,
+                    borderTopColor: palette.border
+                  }
+                ]}
+              >
+                {navEntries.map((item) => (
+                  <Pressable
+                    key={item.id}
+                    onPress={item.onPress}
+                    accessibilityLabel={item.label}
+                    style={styles.navItem}
                   >
-                    {item.icon}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.navLabel,
-                      {
-                        color: active ? palette.accent : palette.textMuted,
-                        fontWeight: active ? "700" : "500"
-                      }
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <View style={styles.navIconWrap}>
+                      <AppIcon
+                        name={item.icon}
+                        size={20}
+                        color={item.active ? palette.accent : palette.textMuted}
+                        strokeWidth={item.active ? 2.1 : 1.75}
+                      />
+                      {item.pulseDot && (
+                        <View
+                          style={[
+                            styles.pulseDot,
+                            { backgroundColor: palette.accent, borderColor: palette.surface }
+                          ]}
+                        />
+                      )}
+                    </View>
+                    <Text
+                      style={[
+                        styles.navLabel,
+                        {
+                          color: item.active ? palette.accent : palette.textMuted,
+                          fontWeight: item.active ? "700" : "500"
+                        }
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
         </View>
       )}
 
@@ -432,6 +625,7 @@ function ReaderShell() {
         visible={quickPasteFolder !== null}
         targetFolderName={quickPasteFolder ?? ctrl.rootFolderPath}
         palette={palette}
+        onReadClipboard={ctrl.readClipboardText}
         onClose={() => setQuickPasteFolder(null)}
         onCreate={(text, openMode) => void handleQuickPasteCreate(text, openMode)}
       />
@@ -464,12 +658,7 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 14
-  },
-  bootIcon: {
-    width: 76,
-    height: 76,
-    borderRadius: 19
+    gap: 12
   },
   bootText: {
     fontSize: 14,
@@ -492,10 +681,19 @@ const styles = StyleSheet.create({
     height: "100%",
     alignItems: "center",
     justifyContent: "center",
-    gap: 2
+    gap: 3
   },
-  navIcon: {
-    fontSize: 18
+  navIconWrap: {
+    position: "relative"
+  },
+  pulseDot: {
+    position: "absolute",
+    top: -2,
+    right: -4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 1.5
   },
   navLabel: {
     fontSize: 11.5

@@ -13,17 +13,28 @@ import {
   TextInput,
   View
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import type { WordAudioCacheEntry } from "local-media-tts";
 import { formatBytes, type CustomPronunciationItem } from "../types";
+import { AppIcon } from "./AppIcons";
 
 interface PronunciationDictModalProps {
   visible: boolean;
-  initialTab?: "rules" | "cache";
+  initialTab?: "cache" | "rules";
+  wordAudioEnabled: boolean;
+  wordAudioHasKey: boolean;
+  deepseekApiKey: string;
+  wordAudioHits: number;
   rules: CustomPronunciationItem[];
   wordAudioEntries: WordAudioCacheEntry[];
   palette: ThemePalette;
   onClose: () => void;
+  onUpdateWordAudioConfig: (partial: {
+    wordAudioEnabled?: boolean;
+    deepseekApiKey?: string;
+    wordAudioVoiceId?: "stella" | "tide";
+  }) => void;
   onSaveRule: (input: {
     id?: string;
     pattern: string;
@@ -56,11 +67,16 @@ function smartSpellOut(raw: string): string {
 
 export function PronunciationDictModal({
   visible,
-  initialTab = "rules",
+  initialTab = "cache",
+  wordAudioEnabled,
+  wordAudioHasKey,
+  deepseekApiKey,
+  wordAudioHits,
   rules,
   wordAudioEntries,
   palette,
   onClose,
+  onUpdateWordAudioConfig,
   onSaveRule,
   onToggleRule,
   onDeleteRule,
@@ -72,15 +88,21 @@ export function PronunciationDictModal({
   onDeleteWord,
   onClearWordCache
 }: PronunciationDictModalProps) {
-  const [activeTab, setActiveTab] = useState<"rules" | "cache">(initialTab);
+  const insets = useSafeAreaInsets();
+  const [activeTab, setActiveTab] = useState<"cache" | "rules">(initialTab);
+  const [configExpanded, setConfigExpanded] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState(deepseekApiKey);
+
+  // Rules form state
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [pattern, setPattern] = useState("");
   const [replacement, setReplacement] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(true);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
-  // Word Audio Cache search & re-record form state
+  // Word Audio Cache search & on-demand re-record modal
   const [cacheSearch, setCacheSearch] = useState("");
+  const [rerecordModalOpen, setRerecordModalOpen] = useState(false);
   const [rerecordWord, setRerecordWord] = useState("");
   const [rerecordPrompt, setRerecordPrompt] = useState("");
   const [rerecording, setRerecording] = useState(false);
@@ -103,16 +125,19 @@ export function PronunciationDictModal({
     setCaseSensitive(true);
     setRerecordWord("");
     setRerecordPrompt("");
+    setRerecordModalOpen(false);
   };
 
   useEffect(() => {
     if (visible) {
       setActiveTab(initialTab);
+      setApiKeyDraft(deepseekApiKey);
       onRefreshWordCache();
     } else {
       resetForm();
+      setConfigExpanded(false);
     }
-  }, [visible, initialTab, onRefreshWordCache]);
+  }, [visible, initialTab, deepseekApiKey, onRefreshWordCache]);
 
   const handleSave = async () => {
     if (!pattern.trim() || !replacement.trim()) return;
@@ -125,7 +150,10 @@ export function PronunciationDictModal({
     });
     if (ok) {
       Keyboard.dismiss();
-      resetForm();
+      setEditingId(undefined);
+      setPattern("");
+      setReplacement("");
+      setCaseSensitive(true);
     }
   };
 
@@ -140,6 +168,7 @@ export function PronunciationDictModal({
         Keyboard.dismiss();
         setRerecordWord("");
         setRerecordPrompt("");
+        setRerecordModalOpen(false);
       }
     } finally {
       setRerecording(false);
@@ -160,7 +189,11 @@ export function PronunciationDictModal({
         text: "删除",
         style: "destructive",
         onPress: () => {
-          if (editingId === item.id) resetForm();
+          if (editingId === item.id) {
+            setEditingId(undefined);
+            setPattern("");
+            setReplacement("");
+          }
           onDeleteRule(item.id);
         }
       }
@@ -185,14 +218,18 @@ export function PronunciationDictModal({
   const previewSample = replacement.trim() || pattern.trim();
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" statusBarTranslucent onRequestClose={onClose}>
       <View
         style={[
           styles.container,
-          { backgroundColor: palette.bg, paddingBottom: keyboardHeight }
+          {
+            backgroundColor: palette.bg,
+            paddingTop: Math.max(insets.top, 28),
+            paddingBottom: Math.max(insets.bottom, keyboardHeight)
+          }
         ]}
       >
-        {/* Top Bar */}
+        {/* Top Bar with proper SafeArea inset */}
         <View
           style={[
             styles.topBar,
@@ -200,37 +237,102 @@ export function PronunciationDictModal({
           ]}
         >
           <Pressable onPress={onClose} hitSlop={10} style={styles.backBtn}>
-            <Text style={[styles.backText, { color: palette.textPrimary }]}>‹ 关闭</Text>
+            <AppIcon name="chevron-left" size={20} color={palette.textPrimary} />
+            <Text style={[styles.backText, { color: palette.textPrimary }]}>返回</Text>
           </Pressable>
           <View style={styles.titleWrap}>
             <Text style={[styles.title, { color: palette.textPrimary }]}>
-              词音库与自定义读法
+              英文词音与读法规则
             </Text>
             <Text style={[styles.subTitle, { color: palette.textMuted }]}>
-              规则 {enabledCount} 条 · 已缓存 {wordAudioEntries.length} 词（{formatBytes(totalCacheBytes)}）
+              已缓存 {wordAudioEntries.length} 词（{formatBytes(totalCacheBytes)}）· 规则 {enabledCount} 条
             </Text>
           </View>
-          <View style={{ width: 52 }} />
-        </View>
-
-        {/* Segmented Tab Switcher */}
-        <View style={[styles.tabBar, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
           <Pressable
-            onPress={() => setActiveTab("rules")}
+            onPress={() => setConfigExpanded((v) => !v)}
+            hitSlop={8}
             style={[
-              styles.tabPill,
-              { backgroundColor: activeTab === "rules" ? palette.accent : palette.surfaceMuted }
+              styles.configPill,
+              { backgroundColor: configExpanded ? palette.accentSoft : palette.surfaceMuted }
             ]}
           >
             <Text
               style={[
-                styles.tabPillText,
-                { color: activeTab === "rules" ? "#FFFFFF" : palette.textSecondary }
+                styles.configPillText,
+                { color: configExpanded ? palette.accent : palette.textSecondary }
               ]}
             >
-              自定义读法规则 ({rules.length})
+              {configExpanded ? "收起配置" : "服务配置"}
             </Text>
           </Pressable>
+        </View>
+
+        {/* Collapsible Word-Audio Service & API Key Panel (consolidates Settings clutter) */}
+        {configExpanded && (
+          <View
+            style={[
+              styles.configPanel,
+              { backgroundColor: palette.surface, borderBottomColor: palette.border }
+            ]}
+          >
+            <View style={styles.configRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.configTitle, { color: palette.textPrimary }]}>
+                  英文单词清晰朗读（自动永久缓存）
+                </Text>
+                <Text style={[styles.configSub, { color: palette.textMuted }]}>
+                  首次联网缓存约 50KB/词，后续纯离线命中（已命中 {wordAudioHits} 次）
+                </Text>
+              </View>
+              <Switch
+                value={wordAudioEnabled}
+                onValueChange={(v) => onUpdateWordAudioConfig({ wordAudioEnabled: v })}
+                trackColor={{ true: palette.accent }}
+              />
+            </View>
+
+            <View style={styles.keyRow}>
+              <TextInput
+                value={apiKeyDraft}
+                onChangeText={setApiKeyDraft}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder={
+                  wordAudioHasKey
+                    ? "DeepSeek API Key 已就绪（如需更换可粘贴）"
+                    : "粘贴 DeepSeek API Key (sk-...) 保存后生效"
+                }
+                placeholderTextColor={palette.textMuted}
+                style={[
+                  styles.keyInput,
+                  {
+                    backgroundColor: palette.bg,
+                    borderColor: palette.border,
+                    color: palette.textPrimary
+                  }
+                ]}
+              />
+              <Pressable
+                onPress={() => {
+                  onUpdateWordAudioConfig({ deepseekApiKey: apiKeyDraft.trim() });
+                  Keyboard.dismiss();
+                }}
+                style={[styles.keySaveBtn, { backgroundColor: palette.accent }]}
+              >
+                <Text style={styles.keySaveText}>保存</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+
+        {/* Segmented Tab Switcher */}
+        <View
+          style={[
+            styles.tabBar,
+            { backgroundColor: palette.surface, borderBottomColor: palette.border }
+          ]}
+        >
           <Pressable
             onPress={() => {
               onRefreshWordCache();
@@ -247,12 +349,139 @@ export function PronunciationDictModal({
                 { color: activeTab === "cache" ? "#FFFFFF" : palette.textSecondary }
               ]}
             >
-              英文词音库 ({wordAudioEntries.length})
+              已缓存词音 ({wordAudioEntries.length})
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setActiveTab("rules")}
+            style={[
+              styles.tabPill,
+              { backgroundColor: activeTab === "rules" ? palette.accent : palette.surfaceMuted }
+            ]}
+          >
+            <Text
+              style={[
+                styles.tabPillText,
+                { color: activeTab === "rules" ? "#FFFFFF" : palette.textSecondary }
+              ]}
+            >
+              自定义读法规则 ({rules.length})
             </Text>
           </Pressable>
         </View>
 
-        {activeTab === "rules" ? (
+        {activeTab === "cache" ? (
+          <FlatList
+            data={filteredWordEntries}
+            keyExtractor={(item) => item.fileName}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.listContent}
+            ListHeaderComponent={
+              <View style={styles.headerBlock}>
+                <View style={styles.searchActionRow}>
+                  <TextInput
+                    value={cacheSearch}
+                    onChangeText={setCacheSearch}
+                    placeholder={`搜索 ${wordAudioEntries.length} 个已缓存英文单词...`}
+                    placeholderTextColor={palette.textMuted}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={[
+                      styles.searchInput,
+                      {
+                        backgroundColor: palette.surface,
+                        borderColor: palette.border,
+                        color: palette.textPrimary
+                      }
+                    ]}
+                  />
+                  <Pressable
+                    onPress={() => {
+                      setRerecordWord("");
+                      setRerecordPrompt("");
+                      setRerecordModalOpen(true);
+                    }}
+                    style={[styles.addWordBtn, { backgroundColor: palette.accent }]}
+                  >
+                    <AppIcon name="plus" size={14} color="#FFFFFF" />
+                    <Text style={styles.addWordBtnText}>预录</Text>
+                  </Pressable>
+                </View>
+
+                <View style={styles.cacheHeaderRow}>
+                  <Text style={[styles.sectionHeader, { color: palette.textSecondary }]}>
+                    本地英文词音（{filteredWordEntries.length} 词）
+                  </Text>
+                  {wordAudioEntries.length > 0 ? (
+                    <Pressable onPress={confirmClearWords}>
+                      <Text style={[styles.linkText, { color: palette.danger }]}>全部清空</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              </View>
+            }
+            ListEmptyComponent={
+              <View style={styles.emptyBox}>
+                <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+                  暂无匹配词音，朗读包含英文词的文章时会自动缓存到本地。
+                </Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <View
+                style={[
+                  styles.ruleCard,
+                  { backgroundColor: palette.surface, borderColor: palette.border }
+                ]}
+              >
+                <View style={styles.ruleMain}>
+                  <View style={styles.ruleTextRow}>
+                    <Text style={[styles.rulePattern, { color: palette.textPrimary }]}>
+                      {item.word}
+                    </Text>
+                    {item.spokenPrompt &&
+                    item.spokenPrompt.toLowerCase() !== item.word.toLowerCase() ? (
+                      <Text style={[styles.ruleReplace, { color: palette.accentDark }]}>
+                        → {item.spokenPrompt}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text style={[styles.ruleMeta, { color: palette.textMuted }]}>
+                    {Math.round(item.durationMs)}ms · {formatBytes(item.sizeBytes)}
+                  </Text>
+                </View>
+                <View style={styles.ruleActions}>
+                  <Pressable
+                    onPress={() => onAuditionWord(item.fileName)}
+                    hitSlop={6}
+                    style={[styles.wideMiniBtn, { backgroundColor: palette.accentSoft }]}
+                  >
+                    <AppIcon name="play" size={11} color={palette.accent} />
+                    <Text style={[styles.miniBtnText, { color: palette.accent }]}>听</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setRerecordWord(item.word);
+                      setRerecordPrompt(item.spokenPrompt || item.word);
+                      setRerecordModalOpen(true);
+                    }}
+                    hitSlop={6}
+                    style={[styles.wideMiniBtn, { backgroundColor: palette.surfaceMuted }]}
+                  >
+                    <Text style={[styles.miniBtnText, { color: palette.textPrimary }]}>重录</Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onDeleteWord(item.fileName)}
+                    hitSlop={6}
+                    style={[styles.miniBtn, { backgroundColor: palette.dangerSoft }]}
+                  >
+                    <AppIcon name="trash" size={14} color={palette.danger} />
+                  </Pressable>
+                </View>
+              </View>
+            )}
+          />
+        ) : (
           <FlatList
             data={rules}
             keyExtractor={(item) => item.id}
@@ -271,8 +500,16 @@ export function PronunciationDictModal({
                       {editingId ? "编辑读法规则" : "新增读法规则"}
                     </Text>
                     {editingId ? (
-                      <Pressable onPress={resetForm}>
-                        <Text style={[styles.linkText, { color: palette.textSecondary }]}>取消编辑</Text>
+                      <Pressable
+                        onPress={() => {
+                          setEditingId(undefined);
+                          setPattern("");
+                          setReplacement("");
+                        }}
+                      >
+                        <Text style={[styles.linkText, { color: palette.textSecondary }]}>
+                          取消编辑
+                        </Text>
                       </Pressable>
                     ) : null}
                   </View>
@@ -280,7 +517,7 @@ export function PronunciationDictModal({
                   <TextInput
                     value={pattern}
                     onChangeText={setPattern}
-                    placeholder="原文匹配（如 SkillOpt、GEPA、Palantir）"
+                    placeholder="原文词条（如 SkillOpt、GEPA、Palantir）"
                     placeholderTextColor={palette.textMuted}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -297,7 +534,7 @@ export function PronunciationDictModal({
                   <TextInput
                     value={replacement}
                     onChangeText={setReplacement}
-                    placeholder="替换为（如 Skill O P T、中文谐音或指定读法）"
+                    placeholder="期望读法（如 Skill O P T 或中文谐音）"
                     placeholderTextColor={palette.textMuted}
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -339,13 +576,13 @@ export function PronunciationDictModal({
                         }
                       ]}
                     >
-                      <Text style={[styles.chipBtnText, { color: palette.textPrimary }]}>
-                        ▶ 试听
-                      </Text>
+                      <Text style={[styles.chipBtnText, { color: palette.textPrimary }]}>试听</Text>
                     </Pressable>
 
                     <View style={styles.caseToggle}>
-                      <Text style={[styles.caseLabel, { color: palette.textSecondary }]}>区分大小写</Text>
+                      <Text style={[styles.caseLabel, { color: palette.textSecondary }]}>
+                        区分大小写
+                      </Text>
                       <Switch
                         value={caseSensitive}
                         onValueChange={setCaseSensitive}
@@ -356,7 +593,7 @@ export function PronunciationDictModal({
 
                   {pattern.trim() && replacement.trim() ? (
                     <Text style={[styles.previewHint, { color: palette.textMuted }]}>
-                      切分预览：{onInspectSanitized(pattern.trim())}
+                      处理预览：{onInspectSanitized(pattern.trim())}
                     </Text>
                   ) : null}
 
@@ -372,25 +609,13 @@ export function PronunciationDictModal({
                     ]}
                   >
                     <Text style={styles.saveBtnText}>
-                      {editingId ? "更新规则并立即生效" : "+ 添加规则并立即生效"}
+                      {editingId ? "更新规则并生效" : "添加规则并立即生效"}
                     </Text>
                   </Pressable>
                 </View>
 
-                <View
-                  style={[
-                    styles.tipBox,
-                    { backgroundColor: palette.surfaceMuted, borderColor: palette.border }
-                  ]}
-                >
-                  <Text style={[styles.tipText, { color: palette.textSecondary }]}>
-                    方案 A 管线：中文走 Kokoro FP32（原生 1.25x + 短字防拖音），英文词自动走本地 WAV 词音缓存重组。
-                    {"\n"}规则填入英文（如 SkillOpt → Skill O P T）时，会自动用替换文本拉取并缓存专属词音；填入中文则直接由 Kokoro 朗读。
-                  </Text>
-                </View>
-
                 <Text style={[styles.sectionHeader, { color: palette.textSecondary }]}>
-                  已保存规则（点击可编辑）
+                  已保存规则（点击条目可编辑）
                 </Text>
               </View>
             }
@@ -435,8 +660,9 @@ export function PronunciationDictModal({
                       onPreviewText(item.pattern);
                     }}
                     hitSlop={6}
-                    style={[styles.miniBtn, { backgroundColor: palette.accentSoft }]}
+                    style={[styles.wideMiniBtn, { backgroundColor: palette.accentSoft }]}
                   >
+                    <AppIcon name="play" size={11} color={palette.accent} />
                     <Text style={[styles.miniBtnText, { color: palette.accent }]}>听</Text>
                   </Pressable>
 
@@ -454,194 +680,109 @@ export function PronunciationDictModal({
                     hitSlop={6}
                     style={[styles.miniBtn, { backgroundColor: palette.dangerSoft }]}
                   >
-                    <Text style={[styles.miniBtnText, { color: palette.danger }]}>删</Text>
+                    <AppIcon name="trash" size={14} color={palette.danger} />
                   </Pressable>
                 </View>
               </Pressable>
             )}
           />
-        ) : (
-          <FlatList
-            data={filteredWordEntries}
-            keyExtractor={(item) => item.fileName}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.listContent}
-            ListHeaderComponent={
-              <View style={styles.headerBlock}>
-                {/* Search Cached Words */}
-                <TextInput
-                  value={cacheSearch}
-                  onChangeText={setCacheSearch}
-                  placeholder={`搜索已转录的 ${wordAudioEntries.length} 个英文单词...`}
-                  placeholderTextColor={palette.textMuted}
-                  autoCapitalize="none"
-                  autoCorrect={false}
+        )}
+
+        {/* On-demand Re-record / Pre-cache Bottom Sheet */}
+        <Modal
+          visible={rerecordModalOpen}
+          transparent
+          animationType="slide"
+          onRequestClose={() => setRerecordModalOpen(false)}
+        >
+          <View style={[styles.sheetBackdrop, { paddingBottom: keyboardHeight }]}>
+            <Pressable style={{ flex: 1 }} onPress={() => setRerecordModalOpen(false)} />
+            <View
+              style={[
+                styles.rerecordSheet,
+                { backgroundColor: palette.surface, borderColor: palette.border }
+              ]}
+            >
+              <View style={styles.formHeaderRow}>
+                <Text style={[styles.formTitle, { color: palette.textPrimary }]}>
+                  重录或预缓存英文词音
+                </Text>
+                <Pressable onPress={() => setRerecordModalOpen(false)} hitSlop={8}>
+                  <Text style={[styles.linkText, { color: palette.textSecondary }]}>关闭</Text>
+                </Pressable>
+              </View>
+              <TextInput
+                value={rerecordWord}
+                onChangeText={setRerecordWord}
+                placeholder="英文词条名（如 SkillOpt、Palantir）"
+                placeholderTextColor={palette.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.bg,
+                    borderColor: palette.border,
+                    color: palette.textPrimary
+                  }
+                ]}
+              />
+              <TextInput
+                value={rerecordPrompt}
+                onChangeText={setRerecordPrompt}
+                placeholder="期望读法文本（留空则直接按词条名朗读）"
+                placeholderTextColor={palette.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: palette.bg,
+                    borderColor: palette.border,
+                    color: palette.textPrimary
+                  }
+                ]}
+              />
+              <View style={styles.helperRow}>
+                <Pressable
+                  disabled={!rerecordWord.trim()}
+                  onPress={() => setRerecordPrompt(smartSpellOut(rerecordWord))}
                   style={[
-                    styles.input,
+                    styles.chipBtn,
                     {
-                      backgroundColor: palette.surface,
-                      borderColor: palette.border,
-                      color: palette.textPrimary
+                      backgroundColor: palette.accentSoft,
+                      opacity: rerecordWord.trim() ? 1 : 0.45
                     }
                   ]}
-                />
-
-                {/* Manual Re-record / Pre-cache Card */}
-                <View
+                >
+                  <Text style={[styles.chipBtnText, { color: palette.accent }]}>
+                    一键按字母拆开
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={!rerecordWord.trim() || rerecording}
+                  onPress={() => void handleRerecord()}
                   style={[
-                    styles.formCard,
-                    { backgroundColor: palette.surface, borderColor: palette.border }
+                    styles.chipBtn,
+                    {
+                      backgroundColor: palette.accent,
+                      marginLeft: "auto",
+                      opacity: rerecordWord.trim() && !rerecording ? 1 : 0.45
+                    }
                   ]}
                 >
-                  <Text style={[styles.formTitle, { color: palette.textPrimary }]}>
-                    重录或预缓存英文词音
-                  </Text>
-                  <TextInput
-                    value={rerecordWord}
-                    onChangeText={setRerecordWord}
-                    placeholder="词条名（如 SkillOpt、Palantir）"
-                    placeholderTextColor={palette.textMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: palette.bg,
-                        borderColor: palette.border,
-                        color: palette.textPrimary
-                      }
-                    ]}
-                  />
-                  <TextInput
-                    value={rerecordPrompt}
-                    onChangeText={setRerecordPrompt}
-                    placeholder="发给 DeepSeek TTS 的实际读法（留空则直接读词条名）"
-                    placeholderTextColor={palette.textMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: palette.bg,
-                        borderColor: palette.border,
-                        color: palette.textPrimary
-                      }
-                    ]}
-                  />
-                  <View style={styles.helperRow}>
-                    <Pressable
-                      disabled={!rerecordWord.trim()}
-                      onPress={() => setRerecordPrompt(smartSpellOut(rerecordWord))}
-                      style={[
-                        styles.chipBtn,
-                        {
-                          backgroundColor: palette.accentSoft,
-                          opacity: rerecordWord.trim() ? 1 : 0.45
-                        }
-                      ]}
-                    >
-                      <Text style={[styles.chipBtnText, { color: palette.accent }]}>
-                        一键按字母拆开
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      disabled={!rerecordWord.trim() || rerecording}
-                      onPress={() => void handleRerecord()}
-                      style={[
-                        styles.chipBtn,
-                        {
-                          backgroundColor: palette.accent,
-                          marginLeft: "auto",
-                          opacity: rerecordWord.trim() && !rerecording ? 1 : 0.45
-                        }
-                      ]}
-                    >
-                      {rerecording ? (
-                        <ActivityIndicator size="small" color="#FFFFFF" />
-                      ) : (
-                        <Text style={[styles.chipBtnText, { color: "#FFFFFF" }]}>
-                          重新拉取并覆盖缓存
-                        </Text>
-                      )}
-                    </Pressable>
-                  </View>
-                </View>
-
-                <View style={styles.cacheHeaderRow}>
-                  <Text style={[styles.sectionHeader, { color: palette.textSecondary }]}>
-                    本地已缓存词音（{wordAudioEntries.length} 词 · {formatBytes(totalCacheBytes)}）
-                  </Text>
-                  {wordAudioEntries.length > 0 ? (
-                    <Pressable onPress={confirmClearWords}>
-                      <Text style={[styles.linkText, { color: palette.danger }]}>全部清空</Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              </View>
-            }
-            ListEmptyComponent={
-              <View style={styles.emptyBox}>
-                <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-                  暂无已缓存词音，朗读包含英文词的文档时会自动落盘。
-                </Text>
-              </View>
-            }
-            renderItem={({ item }) => (
-              <View
-                style={[
-                  styles.ruleCard,
-                  { backgroundColor: palette.surface, borderColor: palette.border }
-                ]}
-              >
-                <View style={styles.ruleMain}>
-                  <View style={styles.ruleTextRow}>
-                    <Text style={[styles.rulePattern, { color: palette.textPrimary }]}>
-                      {item.word}
+                  {rerecording ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={[styles.chipBtnText, { color: "#FFFFFF" }]}>
+                      拉取并覆盖缓存
                     </Text>
-                    {item.spokenPrompt && item.spokenPrompt.toLowerCase() !== item.word.toLowerCase() ? (
-                      <Text style={[styles.ruleReplace, { color: palette.accentDark }]}>
-                        → {item.spokenPrompt}
-                      </Text>
-                    ) : (
-                      <Text style={[styles.ruleMeta, { color: palette.accent }]}>
-                        读音：{item.spokenPrompt || item.word}
-                      </Text>
-                    )}
-                  </View>
-                  <Text style={[styles.ruleMeta, { color: palette.textMuted }]}>
-                    DeepSeek ({item.voiceId || "stella"}) · {Math.round(item.durationMs)}ms · {formatBytes(item.sizeBytes)}
-                  </Text>
-                </View>
-                <View style={styles.ruleActions}>
-                  <Pressable
-                    onPress={() => onAuditionWord(item.fileName)}
-                    hitSlop={6}
-                    style={[styles.wideMiniBtn, { backgroundColor: palette.accentSoft }]}
-                  >
-                    <Text style={[styles.miniBtnText, { color: palette.accent }]}>▶ 听</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setRerecordWord(item.word);
-                      setRerecordPrompt(item.spokenPrompt || item.word);
-                    }}
-                    hitSlop={6}
-                    style={[styles.wideMiniBtn, { backgroundColor: palette.surfaceMuted }]}
-                  >
-                    <Text style={[styles.miniBtnText, { color: palette.textPrimary }]}>重录</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => onDeleteWord(item.fileName)}
-                    hitSlop={6}
-                    style={[styles.miniBtn, { backgroundColor: palette.dangerSoft }]}
-                  >
-                    <Text style={[styles.miniBtnText, { color: palette.danger }]}>删</Text>
-                  </Pressable>
-                </View>
+                  )}
+                </Pressable>
               </View>
-            )}
-          />
-        )}
+            </View>
+          </View>
+        </Modal>
       </View>
     </Modal>
   );
@@ -657,15 +798,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between"
+    justifyContent: "space-between",
+    gap: 8
   },
   backBtn: {
-    width: 52,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
     height: 36,
-    justifyContent: "center"
+    paddingRight: 4
   },
   backText: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: "600"
   },
   titleWrap: {
@@ -673,12 +817,64 @@ const styles = StyleSheet.create({
     alignItems: "center"
   },
   title: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "800"
   },
   subTitle: {
     fontSize: 11,
     marginTop: 1
+  },
+  configPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9
+  },
+  configPillText: {
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  configPanel: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 10
+  },
+  configRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  configTitle: {
+    fontSize: 13.5,
+    fontWeight: "700"
+  },
+  configSub: {
+    fontSize: 11.5,
+    marginTop: 2
+  },
+  keyRow: {
+    flexDirection: "row",
+    gap: 8
+  },
+  keyInput: {
+    flex: 1,
+    height: 38,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 12.5
+  },
+  keySaveBtn: {
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  keySaveText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontWeight: "700"
   },
   tabBar: {
     flexDirection: "row",
@@ -705,6 +901,31 @@ const styles = StyleSheet.create({
   headerBlock: {
     gap: 12,
     marginBottom: 10
+  },
+  searchActionRow: {
+    flexDirection: "row",
+    gap: 8
+  },
+  searchInput: {
+    flex: 1,
+    height: 40,
+    borderRadius: 11,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 13.5
+  },
+  addWordBtn: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 11,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4
+  },
+  addWordBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700"
   },
   formCard: {
     borderRadius: 16,
@@ -775,15 +996,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: "700"
   },
-  tipBox: {
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    padding: 11
-  },
-  tipText: {
-    fontSize: 11.5,
-    lineHeight: 18
-  },
   sectionHeader: {
     fontSize: 13,
     fontWeight: "700",
@@ -815,14 +1027,14 @@ const styles = StyleSheet.create({
   },
   ruleArrow: {
     fontSize: 13,
-    fontWeight: "700"
+    fontWeight: "800"
   },
   ruleReplace: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: "700"
   },
   ruleMeta: {
-    fontSize: 11,
+    fontSize: 11.5,
     marginTop: 3
   },
   ruleActions: {
@@ -831,28 +1043,45 @@ const styles = StyleSheet.create({
     gap: 6
   },
   miniBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
     alignItems: "center",
     justifyContent: "center"
   },
   wideMiniBtn: {
-    paddingHorizontal: 9,
-    height: 30,
-    borderRadius: 8,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 9
   },
   miniBtnText: {
     fontSize: 12,
     fontWeight: "700"
   },
   emptyBox: {
-    paddingVertical: 32,
+    paddingVertical: 38,
     alignItems: "center"
   },
   emptyText: {
-    fontSize: 13
+    fontSize: 13,
+    textAlign: "center",
+    lineHeight: 20
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "flex-end"
+  },
+  rerecordSheet: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 28,
+    gap: 10
   }
 });

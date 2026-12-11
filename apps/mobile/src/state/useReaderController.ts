@@ -27,7 +27,10 @@ import {
   loadImportedAudios,
   loadLocalDocs,
   loadSettings,
+  migrateProgressId,
   saveSettings,
+  updateImportedAudioFolder,
+  updateLocalDocFolder,
   upsertCustomPronunciation,
   upsertImportedAudio,
   upsertLocalDoc,
@@ -45,6 +48,7 @@ import {
   inferAudioFormat,
   sanitizeFileName,
   type CustomPronunciationItem,
+  type LibrarySubTab,
   type MobileFolderNode,
   type MobileReaderItem,
   type MobileSettings,
@@ -54,6 +58,10 @@ import {
 
 const KV_SAF_URI = "saf_default_root_uri";
 const KV_SAF_NAME = "saf_default_root_name";
+const KV_LAST_LISTEN_ITEM_ID = "last_listen_item_id";
+const KV_LAST_READ_ITEM_ID = "last_read_item_id";
+const KV_LIBRARY_SUB_TAB = "library_sub_tab";
+const KV_PINNED_FOLDERS = "pinned_folders_v1";
 const LOCAL_ROOT_NAME = "本地内置空间";
 const LOCAL_INBOX_PATH = `${LOCAL_ROOT_NAME}/Inbox 粘贴剪藏`;
 
@@ -87,6 +95,10 @@ export function useReaderController() {
   const [activePlaybackItemId, setActivePlaybackItemId] = useState<string | null>(null);
   const [activePlaybackKind, setActivePlaybackKind] = useState<"markdown" | "audio" | null>(null);
   const [activePlaybackTitle, setActivePlaybackTitle] = useState<string>("");
+  const [lastListenItemId, setLastListenItemId] = useState<string | null>(null);
+  const [lastReadItemId, setLastReadItemId] = useState<string | null>(null);
+  const [librarySubTab, setLibrarySubTabState] = useState<LibrarySubTab>("recent");
+  const [pinnedFolderPaths, setPinnedFolderPaths] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selfCheckText, setSelfCheckText] = useState<string>("就绪");
 
@@ -119,7 +131,9 @@ export function useReaderController() {
           lastAudioPositionMs: 0,
           audioDurationMs: 0,
           lastMode: "read",
-          lastOpenedAt: Date.now()
+          lastOpenedAt: 0,
+          lastListenedAt: 0,
+          isPinned: false
         };
         const next: PersistedProgressRow = { ...cur, ...patch };
         void upsertProgress(next);
@@ -129,6 +143,11 @@ export function useReaderController() {
     []
   );
 
+  const setLibrarySubTab = useCallback((nextTab: LibrarySubTab) => {
+    setLibrarySubTabState(nextTab);
+    void kvSet(KV_LIBRARY_SUB_TAB, nextTab);
+  }, []);
+
   // Merge SAF scanned items + local SQLite docs + imported external audios + sample fallback
   const { items, folders, rootFolderPath } = useMemo(() => {
     const outItems: MobileReaderItem[] = [];
@@ -137,18 +156,22 @@ export function useReaderController() {
     const rootName = safTreeUri ? safRootName || "默认文档目录" : LOCAL_ROOT_NAME;
 
     if (safTreeUri && safScan) {
+      // Normalize SAF relative paths (Android returns "/" for root and "/sub/dir" for children)
+      const cleanRel = (raw?: string | null): string =>
+        (raw ?? "").replace(/^\/+|\/+$/g, "");
+
       // Build folder tree from SAF folderEntries
       for (const fe of safScan.folderEntries ?? []) {
-        const mappedPath = fe.path ? `${rootName}/${fe.path}` : rootName;
-        const mappedParent =
-          fe.parentPath === null
-            ? null
-            : fe.parentPath === ""
-              ? rootName
-              : `${rootName}/${fe.parentPath}`;
+        const rel = cleanRel(fe.path);
+        const mappedPath = rel ? `${rootName}/${rel}` : rootName;
+        let mappedParent: string | null = null;
+        if (fe.parentPath !== null && fe.parentPath !== undefined) {
+          const parentRel = cleanRel(fe.parentPath);
+          mappedParent = parentRel ? `${rootName}/${parentRel}` : rootName;
+        }
         folderMap.set(mappedPath, {
           path: mappedPath,
-          name: fe.path ? fe.name : rootName,
+          name: rel ? fe.name : rootName,
           parentPath: mappedParent,
           safDocumentId: fe.documentId
         });
@@ -166,7 +189,8 @@ export function useReaderController() {
         const id = `saf:${f.documentId}`;
         const prog = progressMap[id];
         const cached = contentCache[id];
-        const folderPath = f.folderPath ? `${rootName}/${f.folderPath}` : rootName;
+        const relFolder = cleanRel(f.folderPath);
+        const folderPath = relFolder ? `${rootName}/${relFolder}` : rootName;
         const title = f.name.replace(/\.(md|markdown|txt|mp3|m4a|wav|aac|ogg|flac)$/i, "");
         outItems.push({
           id,
@@ -186,7 +210,10 @@ export function useReaderController() {
           totalSegments: prog?.totalSegments || undefined,
           lastAudioPositionMs: prog?.lastAudioPositionMs,
           lastMode: prog?.lastMode,
-          lastOpenedAt: prog?.lastOpenedAt || f.lastModifiedMs,
+          lastOpenedAt: prog?.lastOpenedAt ?? 0,
+          lastListenedAt: prog?.lastListenedAt ?? 0,
+          isPinned: prog?.isPinned ?? false,
+          fileModifiedMs: cached?.lastModifiedMs ?? f.lastModifiedMs,
           safDocumentId: f.documentId,
           safUri: f.uri,
           safLastModifiedMs: cached?.lastModifiedMs ?? f.lastModifiedMs
@@ -231,7 +258,10 @@ export function useReaderController() {
         lastSegmentIndex: prog?.lastSegmentIndex,
         totalSegments: prog?.totalSegments || undefined,
         lastMode: prog?.lastMode,
-        lastOpenedAt: prog?.lastOpenedAt || doc.updatedAt
+        lastOpenedAt: prog?.lastOpenedAt ?? 0,
+        lastListenedAt: prog?.lastListenedAt ?? 0,
+        isPinned: prog?.isPinned ?? false,
+        fileModifiedMs: doc.updatedAt
       });
     }
 
@@ -258,7 +288,10 @@ export function useReaderController() {
         audioFormat: aud.audioFormat,
         durationMs: prog?.audioDurationMs || aud.durationMs || undefined,
         lastAudioPositionMs: prog?.lastAudioPositionMs ?? 0,
-        lastOpenedAt: prog?.lastOpenedAt || aud.updatedAt,
+        lastOpenedAt: prog?.lastOpenedAt ?? 0,
+        lastListenedAt: prog?.lastListenedAt ?? 0,
+        isPinned: prog?.isPinned ?? false,
+        fileModifiedMs: aud.updatedAt,
         safUri: aud.uri
       });
     }
@@ -273,20 +306,39 @@ export function useReaderController() {
           lastSegmentIndex: prog?.lastSegmentIndex ?? sample.lastSegmentIndex,
           totalSegments: prog?.totalSegments || sample.totalSegments,
           lastMode: prog?.lastMode ?? sample.lastMode,
-          lastOpenedAt: prog?.lastOpenedAt || sample.lastOpenedAt
+          lastOpenedAt: prog?.lastOpenedAt ?? 0,
+          lastListenedAt: prog?.lastListenedAt ?? 0,
+          isPinned: prog?.isPinned ?? false,
+          fileModifiedMs: sample.lastOpenedAt ?? 0
         });
       }
     }
 
+    const pinnedSet = new Set(pinnedFolderPaths);
+    const enrichedFolders = Array.from(folderMap.values()).map((f) => ({
+      ...f,
+      isPinned: pinnedSet.has(f.path)
+    }));
+
     return {
       items: outItems,
-      folders: Array.from(folderMap.values()),
+      folders: enrichedFolders,
       rootFolderPath: rootName
     };
-  }, [safTreeUri, safRootName, safScan, localDocs, importedAudios, progressMap, contentCache]);
+  }, [safTreeUri, safRootName, safScan, localDocs, importedAudios, progressMap, contentCache, pinnedFolderPaths]);
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const foldersRef = useRef(folders);
+  foldersRef.current = folders;
+  const safFolderDocIdCacheRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    const next = new Map<string, string>();
+    for (const f of folders) {
+      if (f.safDocumentId) next.set(f.path, f.safDocumentId);
+    }
+    safFolderDocIdCacheRef.current = next;
+  }, [folders]);
 
   // SpeechDocument memoized lookup with policy-aware cache
   const getSpeechDocument = useCallback(
@@ -422,20 +474,25 @@ export function useReaderController() {
               lastAudioPositionMs: Math.round(snap.audioPositionMs),
               audioDurationMs: Math.round(snap.audioDurationMs || prev?.audioDurationMs || 0),
               lastMode: "voice",
-              lastOpenedAt: now
+              lastOpenedAt: Math.max(prev?.lastOpenedAt ?? 0, now),
+              lastListenedAt: now,
+              isPinned: prev?.isPinned ?? false
             };
             void upsertProgress(nextRow);
             setProgressMap((m) => ({ ...m, [activeId]: nextRow }));
           } else {
             const nextRow: PersistedProgressRow = {
               itemId: activeId,
-              lastReadSegmentIndex: prev?.lastReadSegmentIndex ?? 0,
+              // Keep reading breakpoint synced with live listening progress
+              lastReadSegmentIndex: snap.currentSegmentIndex,
               lastSegmentIndex: snap.currentSegmentIndex,
               totalSegments: snap.totalSegments || prev?.totalSegments || 0,
               lastAudioPositionMs: prev?.lastAudioPositionMs ?? 0,
               audioDurationMs: prev?.audioDurationMs ?? 0,
               lastMode: "voice",
-              lastOpenedAt: now
+              lastOpenedAt: Math.max(prev?.lastOpenedAt ?? 0, now),
+              lastListenedAt: now,
+              isPinned: prev?.isPinned ?? false
             };
             void upsertProgress(nextRow);
             setProgressMap((m) => ({ ...m, [activeId]: nextRow }));
@@ -446,7 +503,20 @@ export function useReaderController() {
 
     (async () => {
       try {
-        const [loadedSettings, prog, docs, audios, loadedRules, seededFlag, savedUri, savedName] = await Promise.all([
+        const [
+          loadedSettings,
+          prog,
+          docs,
+          audios,
+          loadedRules,
+          seededFlag,
+          savedUri,
+          savedName,
+          savedLastListenId,
+          savedLastReadId,
+          savedSubTab,
+          savedPinnedFoldersRaw
+        ] = await Promise.all([
           loadSettings(),
           loadAllProgress(),
           loadLocalDocs(),
@@ -454,9 +524,29 @@ export function useReaderController() {
           loadCustomPronunciations(),
           kvGet("custom_pronunciations_seeded_v1"),
           kvGet(KV_SAF_URI),
-          kvGet(KV_SAF_NAME)
+          kvGet(KV_SAF_NAME),
+          kvGet(KV_LAST_LISTEN_ITEM_ID),
+          kvGet(KV_LAST_READ_ITEM_ID),
+          kvGet(KV_LIBRARY_SUB_TAB),
+          kvGet(KV_PINNED_FOLDERS)
         ]);
         if (!alive) return;
+
+        if (savedLastListenId) setLastListenItemId(savedLastListenId);
+        if (savedLastReadId) setLastReadItemId(savedLastReadId);
+        if (savedSubTab === "recent" || savedSubTab === "directory") {
+          setLibrarySubTabState(savedSubTab);
+        }
+        if (savedPinnedFoldersRaw) {
+          try {
+            const parsed = JSON.parse(savedPinnedFoldersRaw);
+            if (Array.isArray(parsed)) {
+              setPinnedFolderPaths(parsed.filter((p): p is string => typeof p === "string"));
+            }
+          } catch {
+            // ignore corrupted kv
+          }
+        }
 
         let activeRules = loadedRules;
         if (!seededFlag && loadedRules.length === 0) {
@@ -592,7 +682,13 @@ export function useReaderController() {
 
   const markOpened = useCallback(
     (itemId: string, mode: WorkspaceMode) => {
-      persistProgressPatch(itemId, { lastMode: mode, lastOpenedAt: Date.now() });
+      const now = Date.now();
+      persistProgressPatch(itemId, { lastMode: mode, lastOpenedAt: now });
+      const target = itemsRef.current.find((i) => i.id === itemId);
+      if (!target || target.kind === "markdown") {
+        setLastReadItemId(itemId);
+        void kvSet(KV_LAST_READ_ITEM_ID, itemId);
+      }
     },
     [persistProgressPatch]
   );
@@ -606,6 +702,27 @@ export function useReaderController() {
       });
     },
     [persistProgressPatch]
+  );
+
+  const togglePinItems = useCallback(
+    (itemIds: string[], explicitPin?: boolean) => {
+      if (itemIds.length === 0) return;
+      const allPinned = itemIds.every((id) => progressMapRef.current[id]?.isPinned);
+      const nextPin = explicitPin !== undefined ? explicitPin : !allPinned;
+      for (const id of itemIds) {
+        persistProgressPatch(id, { isPinned: nextPin });
+      }
+      showToast(
+        itemIds.length === 1
+          ? nextPin
+            ? "已置顶该资料"
+            : "已取消置顶"
+          : nextPin
+            ? `已置顶 ${itemIds.length} 项资料`
+            : `已取消置顶 ${itemIds.length} 项资料`
+      );
+    },
+    [persistProgressPatch, showToast]
   );
 
   const saveDocument = useCallback(
@@ -666,14 +783,12 @@ export function useReaderController() {
     [safTreeUri, showToast]
   );
 
-  const findSafParentDocId = useCallback(
-    (folderPath?: string): string => {
-      if (!folderPath) return "";
-      const match = folders.find((f) => f.path === folderPath);
-      return match?.safDocumentId ?? "";
-    },
-    [folders]
-  );
+  const findSafParentDocId = useCallback((folderPath?: string): string => {
+    if (!folderPath) return "";
+    const match = foldersRef.current.find((f) => f.path === folderPath);
+    if (match?.safDocumentId) return match.safDocumentId;
+    return safFolderDocIdCacheRef.current.get(folderPath) ?? "";
+  }, []);
 
   const createDocumentFromText = useCallback(
     async (
@@ -699,6 +814,10 @@ export function useReaderController() {
             [newId]: { content, lastModifiedMs: created.lastModifiedMs }
           }));
           await scanSafUri(safTreeUri, true);
+          const now = Date.now();
+          persistProgressPatch(newId, { lastOpenedAt: now, lastMode: "read" });
+          setLastReadItemId(newId);
+          void kvSet(KV_LAST_READ_ITEM_ID, newId);
           const createdItem: MobileReaderItem = {
             id: newId,
             title: created.name.replace(/\.md$/i, ""),
@@ -710,7 +829,8 @@ export function useReaderController() {
             sizeBytes: content.length * 2,
             markdownContent: content,
             charCount: content.length,
-            lastOpenedAt: Date.now(),
+            lastOpenedAt: now,
+            fileModifiedMs: created.lastModifiedMs,
             safDocumentId: created.documentId,
             safUri: created.uri,
             safLastModifiedMs: created.lastModifiedMs
@@ -735,6 +855,9 @@ export function useReaderController() {
       };
       await upsertLocalDoc(row);
       setLocalDocs((prev) => [row, ...prev]);
+      persistProgressPatch(id, { lastOpenedAt: now, lastMode: "read" });
+      setLastReadItemId(id);
+      void kvSet(KV_LAST_READ_ITEM_ID, id);
       showToast(`已创建「${fileName}」`);
       return {
         id,
@@ -747,31 +870,280 @@ export function useReaderController() {
         sizeBytes: row.sizeBytes,
         markdownContent: content,
         charCount: content.length,
-        lastOpenedAt: now
+        lastOpenedAt: now,
+        fileModifiedMs: now
       };
     },
-    [safTreeUri, safPermissionLost, findSafParentDocId, scanSafUri, rootFolderPath, showToast]
+    [safTreeUri, safPermissionLost, findSafParentDocId, scanSafUri, rootFolderPath, persistProgressPatch, showToast]
   );
 
   const createFolder = useCallback(
-    async (parentFolderPath: string, folderName: string): Promise<boolean> => {
+    async (parentFolderPath: string, folderName: string): Promise<string | null> => {
       const cleanName = sanitizeFileName(folderName);
       if (!safTreeUri) {
         showToast("请先绑定默认文档目录后再新建文件夹");
-        return false;
+        return null;
       }
       try {
         const parentDocId = findSafParentDocId(parentFolderPath);
-        await NativeSafFs.createFolder(safTreeUri, parentDocId, cleanName);
+        const created = await NativeSafFs.createFolder(safTreeUri, parentDocId, cleanName);
+        const createdPath = `${parentFolderPath}/${created.name || cleanName}`;
+        if (created.documentId) {
+          safFolderDocIdCacheRef.current.set(createdPath, created.documentId);
+        }
         await scanSafUri(safTreeUri, true);
-        showToast(`已新建文件夹「${cleanName}」`);
-        return true;
+        showToast(`已新建目录「${created.name || cleanName}」`);
+        return createdPath;
       } catch (e) {
-        showToast(`新建文件夹失败：${String(e)}`);
-        return false;
+        showToast(`新建目录失败：${String(e)}`);
+        return null;
       }
     },
     [safTreeUri, findSafParentDocId, scanSafUri, showToast]
+  );
+
+  const togglePinFolder = useCallback(
+    (folderPath: string) => {
+      if (!folderPath || folderPath === rootFolderPath) return;
+      setPinnedFolderPaths((prev) => {
+        const exists = prev.includes(folderPath);
+        const next = exists ? prev.filter((p) => p !== folderPath) : [...prev, folderPath];
+        void kvSet(KV_PINNED_FOLDERS, JSON.stringify(next));
+        showToast(exists ? "已取消目录置顶" : "已置顶该目录");
+        return next;
+      });
+    },
+    [rootFolderPath, showToast]
+  );
+
+  const renameFolder = useCallback(
+    async (folderPath: string, newName: string): Promise<string | null> => {
+      const cleanName = sanitizeFileName(newName);
+      if (!cleanName) return null;
+      if (!safTreeUri) {
+        showToast("仅支持重命名本地绑定目录中的文件夹");
+        return null;
+      }
+      const targetFolder = folders.find((f) => f.path === folderPath);
+      if (!targetFolder || !targetFolder.safDocumentId || !targetFolder.parentPath) {
+        showToast("根目录不可重命名");
+        return null;
+      }
+      if (targetFolder.name === cleanName) return folderPath;
+
+      try {
+        const oldDocIdPrefix = targetFolder.safDocumentId;
+        const renamed = await NativeSafFs.renameDocument(
+          safTreeUri,
+          targetFolder.safDocumentId,
+          cleanName
+        );
+        const newDocIdPrefix = renamed.documentId;
+        const newFolderPath = `${targetFolder.parentPath}/${renamed.name || cleanName}`;
+
+        // Migrate pinned folder paths under this subtree
+        setPinnedFolderPaths((prev) => {
+          const next = prev.map((p) =>
+            p === folderPath
+              ? newFolderPath
+              : p.startsWith(`${folderPath}/`)
+                ? `${newFolderPath}${p.slice(folderPath.length)}`
+                : p
+          );
+          void kvSet(KV_PINNED_FOLDERS, JSON.stringify(next));
+          return next;
+        });
+
+        // Migrate SQLite progress rows for SAF files whose documentId prefix changed
+        if (oldDocIdPrefix && newDocIdPrefix && oldDocIdPrefix !== newDocIdPrefix) {
+          const affected = itemsRef.current.filter(
+            (it) =>
+              it.source === "saf" &&
+              it.safDocumentId &&
+              it.safDocumentId.startsWith(`${oldDocIdPrefix}/`)
+          );
+          for (const it of affected) {
+            const oldId = it.id;
+            const newDocId = `${newDocIdPrefix}${it.safDocumentId!.slice(oldDocIdPrefix.length)}`;
+            const newId = `saf:${newDocId}`;
+            await migrateProgressId(oldId, newId);
+            setProgressMap((prev) => {
+              const row = prev[oldId];
+              if (!row) return prev;
+              const copy = { ...prev };
+              delete copy[oldId];
+              copy[newId] = { ...row, itemId: newId };
+              return copy;
+            });
+            if (activePlaybackItemIdRef.current === oldId) setActivePlaybackItemId(newId);
+            if (lastListenItemId === oldId) {
+              setLastListenItemId(newId);
+              void kvSet(KV_LAST_LISTEN_ITEM_ID, newId);
+            }
+            if (lastReadItemId === oldId) {
+              setLastReadItemId(newId);
+              void kvSet(KV_LAST_READ_ITEM_ID, newId);
+            }
+          }
+        }
+
+        await scanSafUri(safTreeUri, true);
+        showToast(`目录已重命名为「${renamed.name || cleanName}」`);
+        return newFolderPath;
+      } catch (e) {
+        showToast(`重命名目录失败：${String(e)}`);
+        return null;
+      }
+    },
+    [safTreeUri, folders, scanSafUri, showToast, lastListenItemId, lastReadItemId]
+  );
+
+  const deleteFolder = useCallback(
+    async (folderPath: string): Promise<boolean> => {
+      if (!safTreeUri) {
+        showToast("仅支持删除本地绑定目录中的文件夹");
+        return false;
+      }
+      const targetFolder = folders.find((f) => f.path === folderPath);
+      if (!targetFolder || !targetFolder.safDocumentId || !targetFolder.parentPath) {
+        showToast("根目录不可删除");
+        return false;
+      }
+
+      // Stop playback if active item lives inside the deleted folder subtree
+      const affectedIds = new Set(
+        itemsRef.current
+          .filter(
+            (i) => i.folderPath === folderPath || i.folderPath.startsWith(`${folderPath}/`)
+          )
+          .map((i) => i.id)
+      );
+      if (activePlaybackItemIdRef.current && affectedIds.has(activePlaybackItemIdRef.current)) {
+        NativeMediaTts.stop();
+        setActivePlaybackItemId(null);
+        setActivePlaybackKind(null);
+        setActivePlaybackTitle("");
+      }
+      if (lastListenItemId && affectedIds.has(lastListenItemId)) {
+        setLastListenItemId(null);
+        void kvSet(KV_LAST_LISTEN_ITEM_ID, "");
+      }
+      if (lastReadItemId && affectedIds.has(lastReadItemId)) {
+        setLastReadItemId(null);
+        void kvSet(KV_LAST_READ_ITEM_ID, "");
+      }
+
+      try {
+        await NativeSafFs.deleteDocument(safTreeUri, targetFolder.safDocumentId);
+        setPinnedFolderPaths((prev) => {
+          const next = prev.filter(
+            (p) => p !== folderPath && !p.startsWith(`${folderPath}/`)
+          );
+          void kvSet(KV_PINNED_FOLDERS, JSON.stringify(next));
+          return next;
+        });
+        await scanSafUri(safTreeUri, true);
+        showToast(`已删除目录「${targetFolder.name}」`);
+        return true;
+      } catch (e) {
+        showToast(`删除目录失败：${String(e)}`);
+        return false;
+      }
+    },
+    [safTreeUri, folders, scanSafUri, showToast, lastListenItemId, lastReadItemId]
+  );
+
+  const moveItemsToFolder = useCallback(
+    async (itemIds: string[], targetFolderPath: string): Promise<number> => {
+      if (itemIds.length === 0) return 0;
+      const idSet = new Set(itemIds);
+      const targets = itemsRef.current.filter(
+        (i) => idSet.has(i.id) && i.source !== "sample" && i.folderPath !== targetFolderPath
+      );
+      if (targets.length === 0) {
+        showToast("所选资料已在目标目录中");
+        return 0;
+      }
+
+      const targetParentDocId = findSafParentDocId(targetFolderPath);
+      let movedCount = 0;
+      let touchedSaf = false;
+
+      for (const item of targets) {
+        if (item.source === "saf" && safTreeUri && item.safDocumentId) {
+          try {
+            const sourceParentDocId = findSafParentDocId(item.folderPath);
+            const moved = await NativeSafFs.moveDocument(
+              safTreeUri,
+              item.safDocumentId,
+              sourceParentDocId,
+              targetParentDocId
+            );
+            const oldId = item.id;
+            const newId = `saf:${moved.documentId}`;
+            if (oldId !== newId) {
+              await migrateProgressId(oldId, newId);
+              setProgressMap((prev) => {
+                const row = prev[oldId];
+                if (!row) return prev;
+                const copy = { ...prev };
+                delete copy[oldId];
+                copy[newId] = { ...row, itemId: newId };
+                return copy;
+              });
+              setContentCache((prev) => {
+                const cached = prev[oldId];
+                if (!cached) return prev;
+                const copy = { ...prev };
+                delete copy[oldId];
+                copy[newId] = cached;
+                return copy;
+              });
+              if (activePlaybackItemIdRef.current === oldId) {
+                setActivePlaybackItemId(newId);
+              }
+              if (lastListenItemId === oldId) {
+                setLastListenItemId(newId);
+                void kvSet(KV_LAST_LISTEN_ITEM_ID, newId);
+              }
+              if (lastReadItemId === oldId) {
+                setLastReadItemId(newId);
+                void kvSet(KV_LAST_READ_ITEM_ID, newId);
+              }
+            }
+            movedCount++;
+            touchedSaf = true;
+          } catch {
+            // continue moving remaining items
+          }
+        } else if (item.source === "local") {
+          await updateLocalDocFolder(item.id, targetFolderPath);
+          setLocalDocs((prev) =>
+            prev.map((d) => (d.id === item.id ? { ...d, folderPath: targetFolderPath } : d))
+          );
+          movedCount++;
+        } else if (item.source === "imported_audio") {
+          await updateImportedAudioFolder(item.id, targetFolderPath);
+          setImportedAudios((prev) =>
+            prev.map((a) => (a.id === item.id ? { ...a, folderPath: targetFolderPath } : a))
+          );
+          movedCount++;
+        }
+      }
+
+      if (touchedSaf && safTreeUri) {
+        await scanSafUri(safTreeUri, true);
+      }
+
+      const targetLabel = targetFolderPath.split("/").pop() || targetFolderPath;
+      if (movedCount > 0) {
+        showToast(`已移动 ${movedCount} 个资料到「${targetLabel}」`);
+      } else {
+        showToast("移动失败，请检查目录授权或是否已存在同名文件");
+      }
+      return movedCount;
+    },
+    [safTreeUri, findSafParentDocId, scanSafUri, showToast, lastListenItemId, lastReadItemId]
   );
 
   const deleteItem = useCallback(
@@ -783,6 +1155,15 @@ export function useReaderController() {
         NativeMediaTts.stop();
         setActivePlaybackItemId(null);
         setActivePlaybackKind(null);
+        setActivePlaybackTitle("");
+      }
+      if (lastListenItemId === itemId) {
+        setLastListenItemId(null);
+        void kvSet(KV_LAST_LISTEN_ITEM_ID, "");
+      }
+      if (lastReadItemId === itemId) {
+        setLastReadItemId(null);
+        void kvSet(KV_LAST_READ_ITEM_ID, "");
       }
 
       if (target.source === "saf" && safTreeUri && target.safDocumentId) {
@@ -814,8 +1195,83 @@ export function useReaderController() {
       showToast("内置示例文档不可删除");
       return false;
     },
-    [safTreeUri, scanSafUri, showToast]
+    [safTreeUri, scanSafUri, showToast, lastListenItemId, lastReadItemId]
   );
+
+  const deleteItems = useCallback(
+    async (itemIds: string[]): Promise<number> => {
+      if (itemIds.length === 0) return 0;
+      const idSet = new Set(itemIds);
+      const targets = itemsRef.current.filter((i) => idSet.has(i.id) && i.source !== "sample");
+      if (targets.length === 0) return 0;
+
+      if (activePlaybackItemIdRef.current && idSet.has(activePlaybackItemIdRef.current)) {
+        NativeMediaTts.stop();
+        setActivePlaybackItemId(null);
+        setActivePlaybackKind(null);
+        setActivePlaybackTitle("");
+      }
+      if (lastListenItemId && idSet.has(lastListenItemId)) {
+        setLastListenItemId(null);
+        void kvSet(KV_LAST_LISTEN_ITEM_ID, "");
+      }
+      if (lastReadItemId && idSet.has(lastReadItemId)) {
+        setLastReadItemId(null);
+        void kvSet(KV_LAST_READ_ITEM_ID, "");
+      }
+
+      let deletedCount = 0;
+      let touchedSaf = false;
+      const removedLocalIds = new Set<string>();
+      const removedAudioIds = new Set<string>();
+
+      for (const target of targets) {
+        if (target.source === "saf" && safTreeUri && target.safDocumentId) {
+          try {
+            await NativeSafFs.deleteDocument(safTreeUri, target.safDocumentId);
+            deletedCount++;
+            touchedSaf = true;
+          } catch {
+            // continue deleting remaining items
+          }
+        } else if (target.source === "local") {
+          await deleteLocalDoc(target.id);
+          removedLocalIds.add(target.id);
+          deletedCount++;
+        } else if (target.source === "imported_audio") {
+          await deleteImportedAudio(target.id);
+          removedAudioIds.add(target.id);
+          deletedCount++;
+        }
+      }
+
+      if (removedLocalIds.size > 0) {
+        setLocalDocs((prev) => prev.filter((d) => !removedLocalIds.has(d.id)));
+      }
+      if (removedAudioIds.size > 0) {
+        setImportedAudios((prev) => prev.filter((a) => !removedAudioIds.has(a.id)));
+      }
+      if (touchedSaf && safTreeUri) {
+        await scanSafUri(safTreeUri, true);
+      }
+
+      if (deletedCount > 0) {
+        showToast(`已删除 ${deletedCount} 个文件`);
+      } else {
+        showToast("删除失败，请检查目录授权");
+      }
+      return deletedCount;
+    },
+    [safTreeUri, scanSafUri, showToast, lastListenItemId, lastReadItemId]
+  );
+
+  const readClipboardText = useCallback((): string => {
+    try {
+      return NativeSafFs.readClipboardText() ?? "";
+    } catch {
+      return "";
+    }
+  }, []);
 
   const importAudioFile = useCallback(async (): Promise<MobileReaderItem | null> => {
     try {
@@ -890,15 +1346,22 @@ export function useReaderController() {
       const numThreads = 6;
       const speakerId = overrideVoiceId ?? settings.activeVoiceId;
 
+      const now = Date.now();
       setActivePlaybackItemId(item.id);
       setActivePlaybackKind("markdown");
       setActivePlaybackTitle(item.title);
+      setLastListenItemId(item.id);
+      void kvSet(KV_LAST_LISTEN_ITEM_ID, item.id);
+      setLastReadItemId(item.id);
+      void kvSet(KV_LAST_READ_ITEM_ID, item.id);
 
       persistProgressPatch(item.id, {
+        lastReadSegmentIndex: startSegmentIndex,
         lastSegmentIndex: startSegmentIndex,
         totalSegments: speechDoc.segments.length,
         lastMode: "voice",
-        lastOpenedAt: Date.now()
+        lastOpenedAt: now,
+        lastListenedAt: now
       });
 
       await NativeMediaTts.startStreamingSegments({
@@ -928,10 +1391,13 @@ export function useReaderController() {
       const prog = progressMapRef.current[target.id];
       const startPos = prog?.lastAudioPositionMs ?? target.lastAudioPositionMs ?? 0;
 
+      const now = Date.now();
       setActivePlaybackItemId(target.id);
       setActivePlaybackKind("audio");
       setActivePlaybackTitle(target.title);
-      persistProgressPatch(target.id, { lastOpenedAt: Date.now() });
+      setLastListenItemId(target.id);
+      void kvSet(KV_LAST_LISTEN_ITEM_ID, target.id);
+      persistProgressPatch(target.id, { lastOpenedAt: now, lastListenedAt: now });
 
       await NativeMediaTts.playExternalAudio({
         uri: target.safUri,
@@ -1090,16 +1556,20 @@ export function useReaderController() {
   }, [updateSettings]);
 
   const previewVoice = useCallback(
-    async (text: string) => {
-      const sample = text.trim() || "你好，欢迎使用 Local AI MD Reader 离线语音阅读。";
-      setActivePlaybackItemId(null);
-      setActivePlaybackKind("markdown");
-      setActivePlaybackTitle("音色试听");
+    async (text: string, overrideVoiceId?: number) => {
+      const sample = text.trim() || "你好，欢迎使用离线语音阅读，支持中英混读与流畅跟读。";
+      const speakerId = overrideVoiceId ?? settings.activeVoiceId;
+      // Preserve active document reference if merely auditioning another voice from picker
+      if (overrideVoiceId === undefined) {
+        setActivePlaybackItemId(null);
+        setActivePlaybackKind("markdown");
+        setActivePlaybackTitle("音色试听");
+      }
       await NativeMediaTts.startStreaming({
         rawText: sample,
         modelId: "kokoro-fp32-multi-lang-v1_1",
         numThreads: 6,
-        speakerId: settings.activeVoiceId,
+        speakerId,
         playbackSpeed: settings.playbackSpeed,
         nativeSpeedMode: true,
         startSegmentIndex: 0,
@@ -1264,8 +1734,58 @@ export function useReaderController() {
 
   const clearEphemeralCache = useCallback(() => {
     NativeMediaTts.clearCache();
-    showToast("已清空 1 GB 临时语音缓存");
+    showToast("已清空临时语音缓存");
   }, [showToast]);
+
+  const fixWordPronunciation = useCallback(
+    async (word: string, spokenPrompt: string, replayCurrentSegment = true): Promise<boolean> => {
+      const cleanWord = word.trim();
+      const cleanPrompt = spokenPrompt.trim() || cleanWord;
+      if (!cleanWord) return false;
+
+      // 1. Upsert custom pronunciation rule so local fallback & text sanitizer stay in sync
+      const existing = customPronunciations.find(
+        (r) => r.pattern.toLowerCase() === cleanWord.toLowerCase()
+      );
+      if (cleanPrompt !== cleanWord) {
+        await saveCustomPronunciation({
+          id: existing?.id,
+          pattern: cleanWord,
+          replacement: cleanPrompt,
+          caseSensitive: existing?.caseSensitive ?? false,
+          enabled: true
+        });
+      }
+
+      // 2. If word audio cache with DeepSeek key is active, immediately re-record crisp word WAV
+      let rerecordOk = true;
+      if (settings.wordAudioEnabled && telemetry?.wordAudioHasKey) {
+        rerecordOk = await regenerateWordAudio(cleanWord, cleanPrompt);
+      }
+
+      // 3. Replay current segment from fresh synthesis if currently listening to a doc
+      const activeId = activePlaybackItemIdRef.current;
+      if (
+        replayCurrentSegment &&
+        activeId &&
+        activePlaybackKindRef.current === "markdown" &&
+        telemetry
+      ) {
+        NativeMediaTts.clearCache();
+        void playMarkdownFromSegment(activeId, telemetry.currentSegmentIndex);
+      }
+
+      return rerecordOk;
+    },
+    [
+      customPronunciations,
+      playMarkdownFromSegment,
+      regenerateWordAudio,
+      saveCustomPronunciation,
+      settings.wordAudioEnabled,
+      telemetry
+    ]
+  );
 
   const runSelfCheck = useCallback(async () => {
     try {
@@ -1279,6 +1799,54 @@ export function useReaderController() {
       setSelfCheckText(`自检异常: ${String(e)}`);
     }
   }, [showToast]);
+
+  // Standby item for "听" (Pure Listen) when engine is IDLE / cold start / stopped
+  const standbyListenItem = useMemo<MobileReaderItem | null>(() => {
+    if (items.length === 0) return null;
+    if (activePlaybackItemId) {
+      const active = items.find((i) => i.id === activePlaybackItemId);
+      if (active) return active;
+    }
+    if (lastListenItemId) {
+      const last = items.find((i) => i.id === lastListenItemId);
+      if (last) return last;
+    }
+    const listened = items
+      .filter((i) => (i.lastListenedAt ?? 0) > 0 || (i.lastSegmentIndex ?? 0) > 0 || (i.lastAudioPositionMs ?? 0) > 0)
+      .sort((a, b) => (b.lastListenedAt ?? b.lastOpenedAt ?? 0) - (a.lastListenedAt ?? a.lastOpenedAt ?? 0));
+    if (listened[0]) return listened[0];
+
+    const opened = items
+      .filter((i) => (i.lastOpenedAt ?? 0) > 0)
+      .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0));
+    if (opened[0]) return opened[0];
+
+    return items[0] ?? null;
+  }, [items, activePlaybackItemId, lastListenItemId]);
+
+  // Standby markdown item for "读" (Document Workspace) when tapping bottom "读" tab directly
+  const standbyReadItem = useMemo<MobileReaderItem | null>(() => {
+    const docs = items.filter((i) => i.kind === "markdown");
+    if (docs.length === 0) return null;
+    if (lastReadItemId) {
+      const last = docs.find((d) => d.id === lastReadItemId);
+      if (last) return last;
+    }
+    if (activePlaybackItemId) {
+      const active = docs.find((d) => d.id === activePlaybackItemId);
+      if (active) return active;
+    }
+    const interacted = docs
+      .filter((d) => (d.lastOpenedAt ?? 0) > 0 || (d.lastListenedAt ?? 0) > 0)
+      .sort(
+        (a, b) =>
+          Math.max(b.lastOpenedAt ?? 0, b.lastListenedAt ?? 0) -
+          Math.max(a.lastOpenedAt ?? 0, a.lastListenedAt ?? 0)
+      );
+    if (interacted[0]) return interacted[0];
+
+    return docs[0] ?? null;
+  }, [items, lastReadItemId, activePlaybackItemId]);
 
   return {
     booted,
@@ -1294,6 +1862,10 @@ export function useReaderController() {
     safScanning,
     safPermissionLost,
     playback,
+    standbyListenItem,
+    standbyReadItem,
+    librarySubTab,
+    setLibrarySubTab,
     customPronunciations,
     wordAudioEntries,
     toastMessage,
@@ -1305,10 +1877,17 @@ export function useReaderController() {
     ensureDocumentLoaded,
     markOpened,
     updateReadProgress,
+    togglePinItems,
     saveDocument,
     createDocumentFromText,
     createFolder,
+    togglePinFolder,
+    renameFolder,
+    deleteFolder,
+    moveItemsToFolder,
     deleteItem,
+    deleteItems,
+    readClipboardText,
     importAudioFile,
     playMarkdownFromSegment,
     playExternalAudio,
@@ -1338,6 +1917,7 @@ export function useReaderController() {
     deleteWordAudio,
     clearWordAudioCache,
     clearEphemeralCache,
+    fixWordPronunciation,
     runSelfCheck
   };
 }

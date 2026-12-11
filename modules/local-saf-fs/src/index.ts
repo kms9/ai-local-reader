@@ -72,6 +72,7 @@ export interface SafSeedResult {
 
 interface LocalSafFsNativeModule {
   ping(): string;
+  readClipboardText(): string;
   pickRootDirectory(): Promise<PickedDirectoryResult | null>;
   pickAudioFile(): Promise<PickedAudioResult | null>;
   hasPersistedPermission(treeUri: string): Promise<boolean>;
@@ -95,6 +96,17 @@ interface LocalSafFsNativeModule {
     treeUri: string,
     parentDocumentId: string,
     folderName: string
+  ): Promise<SafCreateResult>;
+  renameDocument(
+    treeUri: string,
+    documentId: string,
+    newName: string
+  ): Promise<SafCreateResult>;
+  moveDocument(
+    treeUri: string,
+    sourceDocumentId: string,
+    sourceParentDocumentId: string,
+    targetParentDocumentId: string
   ): Promise<SafCreateResult>;
   deleteDocument(treeUri: string, documentId: string): Promise<boolean>;
   seedBenchmarkTree(treeUri: string, fileCount: number): Promise<SafSeedResult>;

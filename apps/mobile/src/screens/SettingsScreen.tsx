@@ -1,25 +1,26 @@
 import React, { useState } from "react";
 import {
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View
 } from "react-native";
 import type { ReadingPolicyMode, ReadingTheme, SanitizationPolicy } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
-import type { TtsModelId, TtsTelemetrySnapshot, WordAudioCacheEntry } from "local-media-tts";
+import type { TtsTelemetrySnapshot, WordAudioCacheEntry } from "local-media-tts";
+import { AppIcon } from "../components/AppIcons";
+import { VoicePickerSheet } from "../components/Modals";
 import { PronunciationDictModal } from "../components/PronunciationDictModal";
-import type { CustomPronunciationItem, MobileSettings, MobileVoiceModel } from "../types";
-
-const APP_ICON = require("../../assets/icon.png");
+import {
+  KOKORO_CURATED_VOICES,
+  type CustomPronunciationItem,
+  type MobileSettings
+} from "../types";
 
 interface SettingsScreenProps {
   settings: MobileSettings;
-  voiceModels: MobileVoiceModel[];
   telemetry: TtsTelemetrySnapshot | null;
   customPronunciations: CustomPronunciationItem[];
   wordAudioEntries: WordAudioCacheEntry[];
@@ -27,9 +28,8 @@ interface SettingsScreenProps {
   safRootName: string;
   selfCheckText: string;
   palette: ThemePalette;
-  onSelectModel: (modelId: TtsModelId) => void;
   onSelectVoice: (voiceId: number) => void;
-  onPreviewVoice: (text: string) => void;
+  onPreviewVoice: (text: string, overrideVoiceId?: number) => void;
   onSaveCustomPronunciation: (input: {
     id?: string;
     pattern: string;
@@ -59,7 +59,6 @@ interface SettingsScreenProps {
 
 export function SettingsScreen({
   settings,
-  voiceModels,
   telemetry,
   customPronunciations,
   wordAudioEntries,
@@ -67,7 +66,6 @@ export function SettingsScreen({
   safRootName,
   selfCheckText,
   palette,
-  onSelectModel,
   onSelectVoice,
   onPreviewVoice,
   onSaveCustomPronunciation,
@@ -86,19 +84,20 @@ export function SettingsScreen({
   onPickDirectory,
   onRunSelfCheck
 }: SettingsScreenProps) {
-  const [sampleText, setSampleText] = useState(
-    "第三个是以 GEPA 和 SkillOpt 为代表的 SOP 抽取与本体建模系统。"
-  );
+  const [voiceSheetOpen, setVoiceSheetOpen] = useState(false);
   const [dictOpen, setDictOpen] = useState(false);
-  const [dictInitialTab, setDictInitialTab] = useState<"rules" | "cache">("rules");
-  const [apiKeyDraft, setApiKeyDraft] = useState(settings.deepseekApiKey);
+  const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [diagExpanded, setDiagExpanded] = useState(false);
 
-  const activeModel = voiceModels.find((m) => m.id === settings.activeModelId) ?? voiceModels[0]!;
+  const activeVoice =
+    KOKORO_CURATED_VOICES.find((v) => v.id === settings.activeVoiceId) ??
+    KOKORO_CURATED_VOICES[0]!;
   const cacheUsedMb = telemetry?.cacheSizeMb ?? 0;
-  const cachePct = Math.min(100, Math.round((cacheUsedMb / Math.max(1, settings.ephemeralLimitMb)) * 100));
+  const cachedWordCount = telemetry?.wordAudioCachedCount ?? wordAudioEntries.length;
+  const enabledRulesCount = customPronunciations.filter((r) => r.enabled).length;
 
   const policyModes: { id: ReadingPolicyMode; label: string }[] = [
-    { id: "semantic", label: "语义流畅（推荐）" },
+    { id: "semantic", label: "语义流畅" },
     { id: "concise", label: "精简播报" },
     { id: "raw", label: "原文直读" }
   ];
@@ -109,438 +108,210 @@ export function SettingsScreen({
     { id: "dark", label: "深色" }
   ];
 
+  const activePolicyLabel =
+    policyModes.find((m) => m.id === settings.policy.mode)?.label ?? "语义流畅";
+
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
-        <Text style={[styles.headerTitle, { color: palette.textPrimary }]}>设置与语音</Text>
+        <Text style={[styles.headerTitle, { color: palette.textPrimary }]}>设置</Text>
         <Text style={[styles.headerSub, { color: palette.textMuted }]}>
-          纯离线 CPU 推理 · MediaSession 后台保活
+          纯离线本地语音 · 专注阅读与听读体验
         </Text>
       </View>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
-        {/* 1. Offline TTS Engine Selection */}
+        {/* Group 1: Voice & Reading */}
         <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-              离线语音模型管理
-            </Text>
-            <Text style={[styles.sectionHint, { color: palette.textMuted }]}>
-              倍速在播放器调节（默认 1.25x）
-            </Text>
-          </View>
-
-          {voiceModels.map((model) => {
-            const selected = model.id === settings.activeModelId;
-            return (
-              <Pressable
-                key={model.id}
-                onPress={() => onSelectModel(model.id)}
-                style={[
-                  styles.card,
-                  {
-                    backgroundColor: palette.surface,
-                    borderColor: selected ? palette.accent : palette.border,
-                    borderWidth: selected ? 1.5 : 1
-                  }
-                ]}
-              >
-                <View style={styles.cardTopRow}>
-                  <View style={styles.cardTitleGroup}>
-                    <Text style={[styles.cardTitle, { color: palette.textPrimary }]}>
-                      {model.name}
-                    </Text>
-                    <View
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: model.recommended
-                            ? palette.accentSoft
-                            : palette.surfaceMuted
-                        }
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.badgeText,
-                          {
-                            color: model.recommended ? palette.accent : palette.textSecondary
-                          }
-                        ]}
-                      >
-                        {model.badge}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: "700",
-                      color: !model.ready
-                        ? palette.danger
-                        : selected
-                          ? palette.accent
-                          : palette.textMuted
-                    }}
-                  >
-                    {!model.ready ? "未部署" : selected ? "✓ 已启用" : model.sizeLabel}
-                  </Text>
-                </View>
-                <Text style={[styles.cardDesc, { color: palette.textSecondary }]}>
-                  {model.description}
-                </Text>
-              </Pressable>
-            );
-          })}
-
-          {/* Curated Voice Selector + Live Preview */}
+          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>语音与朗读</Text>
           <View
             style={[
-              styles.card,
+              styles.groupCard,
               { backgroundColor: palette.surface, borderColor: palette.border }
             ]}
           >
-            <View style={styles.cardTopRow}>
-              <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                音色选择（{activeModel.voices.length} 款精选）
-              </Text>
-              {telemetry && (
-                <Text style={[styles.telemetryMini, { color: palette.textMuted }]}>
-                  状态：{telemetry.status}
-                  {telemetry.modelLoadMs > 0 ? ` · 预热 ${telemetry.modelLoadMs}ms` : ""}
-                </Text>
-              )}
-            </View>
-
-            <View style={styles.voiceGrid}>
-              {activeModel.voices.map((v) => {
-                const selected = settings.activeVoiceId === v.id;
-                return (
-                  <Pressable
-                    key={v.id}
-                    onPress={() => onSelectVoice(v.id)}
-                    style={[
-                      styles.voiceChip,
-                      {
-                        backgroundColor: selected ? palette.accentSoft : palette.bg,
-                        borderColor: selected ? palette.accent : palette.border
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.voiceChipText,
-                        { color: selected ? palette.accent : palette.textPrimary }
-                      ]}
-                    >
-                      {v.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.previewRow}>
-              <TextInput
-                value={sampleText}
-                onChangeText={setSampleText}
-                placeholder="输入试听文本..."
-                placeholderTextColor={palette.textMuted}
-                style={[
-                  styles.previewInput,
-                  {
-                    backgroundColor: palette.bg,
-                    borderColor: palette.border,
-                    color: palette.textPrimary
-                  }
-                ]}
-              />
-              <Pressable
-                onPress={() => onPreviewVoice(sampleText)}
-                style={[styles.previewBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={styles.previewBtnText}>试听</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-
-        {/* 2. Word-Level Pure Audio Splicing & Reading Rules */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-            英文词纯语音重组与朗读规则
-          </Text>
-
-          {/* Word-Level Pure Audio Cache Card (Plan A) */}
-          <View
-            style={[
-              styles.card,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.accentHighlightBorder,
-                borderWidth: 1.2
-              }
-            ]}
-          >
-            <View style={styles.cardTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  英文词纯语音缓存重组（方案 A）
-                </Text>
-                <Text style={[styles.cardDesc, { color: palette.textSecondary }]}>
-                  英文词首次由 DeepSeek TTS 拉取并永久缓存本地（约 50KB/词），播放时与 Kokoro 中文无缝重组；断网自动回退本地词典
+            {/* Row 1: Unified Voice Picker */}
+            <Pressable
+              onPress={() => setVoiceSheetOpen(true)}
+              style={styles.row}
+            >
+              <View style={[styles.rowIcon, { backgroundColor: palette.accentSoft }]}>
+                <AppIcon name="voice" size={16} color={palette.accent} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>朗读音色</Text>
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  24kHz 纯离线 · 可直接对比试听
                 </Text>
               </View>
-              <Switch
-                value={settings.wordAudioEnabled}
-                onValueChange={(v) => onUpdateWordAudioConfig({ wordAudioEnabled: v })}
-                trackColor={{ true: palette.accent }}
-              />
-            </View>
+              <Text style={[styles.rowValue, { color: palette.accent }]}>
+                {activeVoice.shortLabel}
+              </Text>
+              <AppIcon name="chevron-right" size={15} color={palette.textMuted} />
+            </Pressable>
 
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-            <View style={styles.cardTopRow}>
-              <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                DeepSeek API Key
-              </Text>
-              <View
-                style={[
-                  styles.badge,
-                  {
-                    backgroundColor: telemetry?.wordAudioHasKey
-                      ? palette.accentSoft
-                      : palette.surfaceMuted
-                  }
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.badgeText,
-                    {
-                      color: telemetry?.wordAudioHasKey ? palette.accent : palette.textMuted
-                    }
-                  ]}
-                >
-                  {telemetry?.wordAudioHasKey ? "✓ Key 已就绪" : "未配置（纯离线模式）"}
+            {/* Row 2: Single Unified Entry for English Word Pronunciation & Dict */}
+            <Pressable
+              onPress={() => {
+                onRefreshWordAudioCache();
+                setDictOpen(true);
+              }}
+              style={styles.row}
+            >
+              <View style={[styles.rowIcon, { backgroundColor: palette.accentSoft }]}>
+                <AppIcon name="book" size={16} color={palette.accent} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>
+                  英文词音库与读法规则
+                </Text>
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  {settings.wordAudioEnabled ? "已开启" : "已关闭"} · {cachedWordCount} 词 ·{" "}
+                  {enabledRulesCount} 条自定义规则
                 </Text>
               </View>
-            </View>
+              <AppIcon name="chevron-right" size={15} color={palette.textMuted} />
+            </Pressable>
 
-            <View style={styles.previewRow}>
-              <TextInput
-                value={apiKeyDraft}
-                onChangeText={setApiKeyDraft}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder={
-                  telemetry?.wordAudioHasKey
-                    ? "已读取本地 Key（如需替换可在此粘贴）"
-                    : "粘贴 sk-... 保存后生效"
-                }
-                placeholderTextColor={palette.textMuted}
-                style={[
-                  styles.previewInput,
-                  {
-                    backgroundColor: palette.bg,
-                    borderColor: palette.border,
-                    color: palette.textPrimary
-                  }
-                ]}
+            <View style={[styles.divider, { backgroundColor: palette.border }]} />
+
+            {/* Row 3: Collapsible Reading & Sanitization Preferences */}
+            <Pressable
+              onPress={() => setRulesExpanded((v) => !v)}
+              style={styles.row}
+            >
+              <View style={[styles.rowIcon, { backgroundColor: palette.surfaceMuted }]}>
+                <AppIcon name="list" size={16} color={palette.textSecondary} />
+              </View>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>朗读清洗与交互</Text>
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  {activePolicyLabel} ·{" "}
+                  {settings.policy.tapParagraphToPlay === "single" ? "单击段落朗读" : "长按段落朗读"}
+                </Text>
+              </View>
+              <AppIcon
+                name={rulesExpanded ? "chevron-down" : "chevron-right"}
+                size={15}
+                color={palette.textMuted}
               />
-              <Pressable
-                onPress={() => onUpdateWordAudioConfig({ deepseekApiKey: apiKeyDraft.trim() })}
-                style={[styles.previewBtn, { backgroundColor: palette.accent }]}
-              >
-                <Text style={styles.previewBtnText}>保存</Text>
-              </Pressable>
-            </View>
+            </Pressable>
 
-            <View style={[styles.cardTopRow, { marginTop: 4 }]}>
-              <Text style={[styles.cardDesc, { color: palette.textMuted, flex: 1 }]}>
-                已缓存 {telemetry?.wordAudioCachedCount ?? wordAudioEntries.length} 词 ·{" "}
-                {telemetry?.wordAudioCacheSizeKb ?? 0} KB · 离线命中 {telemetry?.wordAudioHits ?? 0} 次
-              </Text>
-              <Pressable
-                onPress={() => {
-                  onRefreshWordAudioCache();
-                  setDictInitialTab("cache");
-                  setDictOpen(true);
-                }}
-                style={[styles.outlineBtn, { borderColor: palette.accent }]}
-              >
-                <Text style={[styles.outlineBtnText, { color: palette.accent }]}>
-                  管理词音库 ›
-                </Text>
-              </Pressable>
-            </View>
-          </View>
+            {rulesExpanded && (
+              <View style={[styles.expandedBox, { borderTopColor: palette.border }]}>
+                <View style={styles.segRow}>
+                  {policyModes.map((m) => {
+                    const active = settings.policy.mode === m.id;
+                    return (
+                      <Pressable
+                        key={m.id}
+                        onPress={() => onUpdatePolicy({ mode: m.id })}
+                        style={[
+                          styles.segBtn,
+                          { backgroundColor: active ? palette.accent : palette.surfaceMuted }
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.segBtnText,
+                            { color: active ? "#FFFFFF" : palette.textSecondary }
+                          ]}
+                        >
+                          {m.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
 
-          {/* Dedicated Menu Entry: Transcribed English Words & Pronunciation Viewer */}
-          <Pressable
-            onPress={() => {
-              onRefreshWordAudioCache();
-              setDictInitialTab("cache");
-              setDictOpen(true);
-            }}
-            style={[
-              styles.card,
-              {
-                backgroundColor: palette.surface,
-                borderColor: palette.accentHighlightBorder,
-                borderWidth: 1.2
-              }
-            ]}
-          >
-            <View style={styles.cardTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  已转录英文单词与读音库
-                </Text>
-                <Text style={[styles.cardDesc, { color: palette.textSecondary }]}>
-                  查看所有已由 DeepSeek 转录缓存的英文单词，直接点击试听读音、搜索或自定义重录
-                </Text>
-              </View>
-              <View style={[styles.badge, { backgroundColor: palette.accentSoft }]}>
-                <Text style={[styles.badgeText, { color: palette.accent }]}>
-                  {telemetry?.wordAudioCachedCount ?? wordAudioEntries.length} 词 ›
-                </Text>
-              </View>
-            </View>
-          </Pressable>
-
-          {/* User Custom Pronunciation Rules Entry Card */}
-          <Pressable
-            onPress={() => {
-              onRefreshWordAudioCache();
-              setDictInitialTab("rules");
-              setDictOpen(true);
-            }}
-            style={[
-              styles.card,
-              { backgroundColor: palette.surface, borderColor: palette.border }
-            ]}
-          >
-            <View style={styles.cardTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  自定义读法规则与词音修正
-                </Text>
-                <Text style={[styles.cardDesc, { color: palette.textSecondary }]}>
-                  为特例词指定读法（如 SkillOpt → Skill O P T），或重录孤立读偏的英文词音频
-                </Text>
-              </View>
-              <View style={[styles.badge, { backgroundColor: palette.accentSoft }]}>
-                <Text style={[styles.badgeText, { color: palette.accent }]}>
-                  {customPronunciations.filter((r) => r.enabled).length} 条 ›
-                </Text>
-              </View>
-            </View>
-          </Pressable>
-
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: palette.surface, borderColor: palette.border }
-            ]}
-          >
-            <View style={styles.segRow}>
-              {policyModes.map((m) => {
-                const active = settings.policy.mode === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => onUpdatePolicy({ mode: m.id })}
-                    style={[
-                      styles.segBtn,
-                      {
-                        backgroundColor: active ? palette.accent : palette.surfaceMuted
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.segBtnText,
-                        { color: active ? "#FFFFFF" : palette.textSecondary }
-                      ]}
-                    >
-                      {m.label}
+                <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                      单击段落直接跳转朗读
                     </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                    <Text style={[styles.switchSub, { color: palette.textMuted }]}>
+                      关闭后改为长按段落触发，防止翻页误触
+                    </Text>
+                  </View>
+                  <Switch
+                    value={settings.policy.tapParagraphToPlay === "single"}
+                    onValueChange={(v) =>
+                      onUpdatePolicy({ tapParagraphToPlay: v ? "single" : "longpress" })
+                    }
+                    trackColor={{ true: palette.accent }}
+                  />
+                </View>
 
-            <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                  拆分技术斜杠（Skills/Tools）
-                </Text>
-                <Text style={[styles.switchSub, { color: palette.textMuted }]}>
-                  避免英文斜杠连写被模型吞字
-                </Text>
-              </View>
-              <Switch
-                value={settings.policy.splitTechnicalSlash}
-                onValueChange={(v) => onUpdatePolicy({ splitTechnicalSlash: v })}
-                trackColor={{ true: palette.accent }}
-              />
-            </View>
+                <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                      拆分技术斜杠（Skills/Tools）
+                    </Text>
+                    <Text style={[styles.switchSub, { color: palette.textMuted }]}>
+                      避免英文斜杠连写被吞字
+                    </Text>
+                  </View>
+                  <Switch
+                    value={settings.policy.splitTechnicalSlash}
+                    onValueChange={(v) => onUpdatePolicy({ splitTechnicalSlash: v })}
+                    trackColor={{ true: palette.accent }}
+                  />
+                </View>
 
-            <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                  箭头与符号自然化（→ / ≥）
-                </Text>
-                <Text style={[styles.switchSub, { color: palette.textMuted }]}>
-                  转为「到 / 大于等于」等自然中文表达
-                </Text>
-              </View>
-              <Switch
-                value={settings.policy.convertArrowsAndSymbols}
-                onValueChange={(v) => onUpdatePolicy({ convertArrowsAndSymbols: v })}
-                trackColor={{ true: palette.accent }}
-              />
-            </View>
+                <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                      符号自然化（→ / ≥）
+                    </Text>
+                    <Text style={[styles.switchSub, { color: palette.textMuted }]}>
+                      转为「到 / 大于等于」等自然中文表达
+                    </Text>
+                  </View>
+                  <Switch
+                    value={settings.policy.convertArrowsAndSymbols}
+                    onValueChange={(v) => onUpdatePolicy({ convertArrowsAndSymbols: v })}
+                    trackColor={{ true: palette.accent }}
+                  />
+                </View>
 
-            <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
-                  代码块朗读占位提示
-                </Text>
-                <Text style={[styles.switchSub, { color: palette.textMuted }]}>
-                  跳过长代码行，改为「此处为代码示例」
-                </Text>
+                <View style={[styles.switchRow, { borderTopColor: palette.border }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.switchTitle, { color: palette.textPrimary }]}>
+                      代码块朗读占位提示
+                    </Text>
+                    <Text style={[styles.switchSub, { color: palette.textMuted }]}>
+                      跳过长代码，改为「此处为代码示例」
+                    </Text>
+                  </View>
+                  <Switch
+                    value={settings.policy.speakCodePlaceholder}
+                    onValueChange={(v) => onUpdatePolicy({ speakCodePlaceholder: v })}
+                    trackColor={{ true: palette.accent }}
+                  />
+                </View>
               </View>
-              <Switch
-                value={settings.policy.speakCodePlaceholder}
-                onValueChange={(v) => onUpdatePolicy({ speakCodePlaceholder: v })}
-                trackColor={{ true: palette.accent }}
-              />
-            </View>
+            )}
           </View>
         </View>
 
-        {/* 3. Theme & Storage / Ephemeral Cache */}
+        {/* Group 2: Appearance */}
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>
-            外观与本地存储
-          </Text>
-
+          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>外观</Text>
           <View
             style={[
-              styles.card,
+              styles.groupCard,
               { backgroundColor: palette.surface, borderColor: palette.border }
             ]}
           >
-            <View style={styles.cardTopRow}>
-              <Text style={[styles.subLabel, { color: palette.textPrimary }]}>全局阅读主题</Text>
+            <View style={styles.row}>
+              <Text style={[styles.rowTitle, { color: palette.textPrimary, flex: 1 }]}>
+                阅读主题
+              </Text>
               <View style={styles.themePills}>
                 {themeOptions.map((t) => {
                   const active = settings.readingTheme === t.id;
@@ -550,14 +321,12 @@ export function SettingsScreen({
                       onPress={() => onChangeTheme(t.id)}
                       style={[
                         styles.themePill,
-                        {
-                          backgroundColor: active ? palette.accent : palette.surfaceMuted
-                        }
+                        { backgroundColor: active ? palette.accent : palette.surfaceMuted }
                       ]}
                     >
                       <Text
                         style={{
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: "700",
                           color: active ? "#FFFFFF" : palette.textSecondary
                         }}
@@ -569,16 +338,23 @@ export function SettingsScreen({
                 })}
               </View>
             </View>
+          </View>
+        </View>
 
-            <View style={[styles.divider, { backgroundColor: palette.border }]} />
-
-            <View style={styles.cardTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  默认文档目录（Android SAF）
-                </Text>
-                <Text style={[styles.cardDesc, { color: palette.textMuted }]}>
-                  {safBound ? safRootName : "未绑定（使用内置临时空间）"}
+        {/* Group 3: Local Files & Cache */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: palette.textSecondary }]}>文件与缓存</Text>
+          <View
+            style={[
+              styles.groupCard,
+              { backgroundColor: palette.surface, borderColor: palette.border }
+            ]}
+          >
+            <View style={styles.row}>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>默认本地目录</Text>
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  {safBound ? safRootName : "未关联（当前使用内置空间）"}
                 </Text>
               </View>
               <Pressable
@@ -586,90 +362,113 @@ export function SettingsScreen({
                 style={[styles.outlineBtn, { borderColor: palette.accent }]}
               >
                 <Text style={[styles.outlineBtnText, { color: palette.accent }]}>
-                  {safBound ? "重新绑定" : "去绑定"}
+                  {safBound ? "更换" : "去关联"}
                 </Text>
               </Pressable>
             </View>
 
             <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-            <View style={styles.cardTopRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  临时语音 LRU 缓存（上限{" "}
-                  {settings.ephemeralLimitMb >= 1024
-                    ? `${(settings.ephemeralLimitMb / 1024).toFixed(0)} GB`
-                    : `${settings.ephemeralLimitMb} MB`}
-                  ）
-                </Text>
-                <Text style={[styles.cardDesc, { color: palette.textMuted }]}>
-                  已用 {cacheUsedMb.toFixed(1)} MB / {settings.ephemeralLimitMb} MB · 减少磁盘反复刷写，超限自动 LRU 回收
+            <View style={styles.row}>
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>临时语音缓存</Text>
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  已用 {cacheUsedMb.toFixed(1)} MB · 超限自动回收，不影响原文
                 </Text>
               </View>
               <Pressable
                 onPress={onClearCache}
                 style={[styles.outlineBtn, { borderColor: palette.border }]}
               >
-                <Text style={[styles.outlineBtnText, { color: palette.textPrimary }]}>清空缓存</Text>
+                <Text style={[styles.outlineBtnText, { color: palette.textPrimary }]}>清空</Text>
               </Pressable>
-            </View>
-            <View style={[styles.cacheTrack, { backgroundColor: palette.surfaceMuted }]}>
-              <View
-                style={[
-                  styles.cacheFill,
-                  { backgroundColor: palette.accent, width: `${Math.max(2, cachePct)}%` }
-                ]}
-              />
             </View>
           </View>
         </View>
 
-        {/* 4. Brand About & Native Engine Diagnostics Footer */}
+        {/* Group 4: Collapsible Engine Diagnostics (keeps main Settings uncluttered) */}
         <View style={styles.section}>
           <View
             style={[
-              styles.card,
+              styles.groupCard,
               { backgroundColor: palette.surface, borderColor: palette.border }
             ]}
           >
-            <View style={styles.brandRow}>
-              <Image source={APP_ICON} style={styles.brandIcon} />
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.subLabel, { color: palette.textPrimary }]}>
-                  Local AI MD Reader
+            <Pressable
+              onPress={() => setDiagExpanded((v) => !v)}
+              style={styles.row}
+            >
+              <View style={styles.rowBody}>
+                <Text style={[styles.rowTitle, { color: palette.textPrimary }]}>
+                  关于与引擎诊断
                 </Text>
-                <Text style={[styles.cardDesc, { color: palette.textMuted }]}>
-                  纯本地离线 Markdown 阅读与 AI 语音播放 · v0.1.0
+                <Text style={[styles.rowSub, { color: palette.textMuted }]}>
+                  {telemetry?.kokoroReady ? "本地离线引擎就绪" : "正在检查模型"} · 点击展开详情
                 </Text>
               </View>
-              <Pressable
-                onPress={onRunSelfCheck}
-                style={[styles.outlineBtn, { borderColor: palette.border }]}
-              >
-                <Text style={[styles.outlineBtnText, { color: palette.textPrimary }]}>自检</Text>
-              </Pressable>
-            </View>
-            <Text style={[styles.diagText, { color: palette.textMuted }]}>
-              {selfCheckText}
-              {telemetry
-                ? `\nAvg RTF: ${telemetry.avgRtf.toFixed(2)} · 段缓存命中: ${telemetry.cacheHits} · 采样率: ${telemetry.sampleRate}Hz\n英文词音库: ${telemetry.wordAudioEnabled ? "已启用" : "已关闭"}（${telemetry.wordAudioCachedCount} 词 / ${telemetry.wordAudioCacheSizeKb} KB · 命中 ${telemetry.wordAudioHits} / 新拉取 ${telemetry.wordAudioFetches}）`
-                : ""}
-            </Text>
+              <AppIcon
+                name={diagExpanded ? "chevron-down" : "chevron-right"}
+                size={15}
+                color={palette.textMuted}
+              />
+            </Pressable>
+
+            {diagExpanded && (
+              <View style={[styles.expandedBox, { borderTopColor: palette.border }]}>
+                <View style={styles.diagHeader}>
+                  <Text style={[styles.diagLabel, { color: palette.textSecondary }]}>
+                    引擎与数据库状态
+                  </Text>
+                  <Pressable
+                    onPress={onRunSelfCheck}
+                    style={[styles.outlineBtn, { borderColor: palette.border }]}
+                  >
+                    <Text style={[styles.outlineBtnText, { color: palette.textPrimary }]}>
+                      运行自检
+                    </Text>
+                  </Pressable>
+                </View>
+                <Text style={[styles.diagText, { color: palette.textMuted }]}>
+                  {selfCheckText}
+                  {telemetry
+                    ? `\n模型：Kokoro v1.1 FP32 (${telemetry.sampleRate}Hz) · Avg RTF: ${telemetry.avgRtf.toFixed(2)}\n段缓存命中：${telemetry.cacheHits} · 词音库命中：${telemetry.wordAudioHits} / 新拉取 ${telemetry.wordAudioFetches}`
+                    : ""}
+                </Text>
+              </View>
+            )}
           </View>
         </View>
       </ScrollView>
 
+      {/* Unified Voice Picker Sheet (with inline audition) */}
+      <VoicePickerSheet
+        visible={voiceSheetOpen}
+        activeVoiceId={settings.activeVoiceId}
+        palette={palette}
+        onClose={() => setVoiceSheetOpen(false)}
+        onSelectVoice={onSelectVoice}
+        onAuditionVoice={(vid) =>
+          onPreviewVoice("你好，这是当前音色的离线试听效果，支持流畅的中英混读。", vid)
+        }
+      />
+
+      {/* Unified Pronunciation & Word Audio Secondary Page */}
       <PronunciationDictModal
         visible={dictOpen}
-        initialTab={dictInitialTab}
+        initialTab="cache"
+        wordAudioEnabled={settings.wordAudioEnabled}
+        wordAudioHasKey={Boolean(telemetry?.wordAudioHasKey)}
+        deepseekApiKey={settings.deepseekApiKey}
+        wordAudioHits={telemetry?.wordAudioHits ?? 0}
         rules={customPronunciations}
         wordAudioEntries={wordAudioEntries}
         palette={palette}
         onClose={() => setDictOpen(false)}
+        onUpdateWordAudioConfig={onUpdateWordAudioConfig}
         onSaveRule={onSaveCustomPronunciation}
         onToggleRule={onToggleCustomPronunciation}
         onDeleteRule={onDeleteCustomPronunciation}
-        onPreviewText={onPreviewVoice}
+        onPreviewText={(txt) => onPreviewVoice(txt)}
         onInspectSanitized={onInspectSanitized}
         onRefreshWordCache={onRefreshWordAudioCache}
         onAuditionWord={onAuditionWordAudio}
@@ -702,105 +501,60 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingBottom: 28,
-    gap: 18
+    gap: 16
   },
   section: {
-    gap: 8
-  },
-  sectionHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
-  },
-  sectionTitle: {
-    fontSize: 13,
-    fontWeight: "700"
-  },
-  sectionHint: {
-    fontSize: 11.5
-  },
-  card: {
-    borderRadius: 15,
-    borderWidth: 1,
-    padding: 13,
-    gap: 8
-  },
-  cardTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8
-  },
-  cardTitleGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    flexWrap: "wrap",
-    flex: 1
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: "700"
-  },
-  badge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 99
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: "600"
-  },
-  cardDesc: {
-    fontSize: 12,
-    lineHeight: 18
-  },
-  subLabel: {
-    fontSize: 13.5,
-    fontWeight: "700"
-  },
-  telemetryMini: {
-    fontSize: 11
-  },
-  voiceGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
     gap: 7
   },
-  voiceChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1
+  sectionTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    paddingHorizontal: 4
   },
-  voiceChipText: {
-    fontSize: 12,
-    fontWeight: "600"
-  },
-  previewRow: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 4
-  },
-  previewInput: {
-    flex: 1,
-    height: 40,
-    borderRadius: 10,
+  groupCard: {
+    borderRadius: 16,
     borderWidth: 1,
-    paddingHorizontal: 10,
-    fontSize: 12.5
+    overflow: "hidden"
   },
-  previewBtn: {
-    height: 40,
-    paddingHorizontal: 16,
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 11
+  },
+  rowIcon: {
+    width: 34,
+    height: 34,
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center"
   },
-  previewBtnText: {
-    color: "#FFFFFF",
+  rowBody: {
+    flex: 1,
+    minWidth: 0
+  },
+  rowTitle: {
+    fontSize: 14.5,
+    fontWeight: "700"
+  },
+  rowSub: {
+    fontSize: 12,
+    marginTop: 2
+  },
+  rowValue: {
     fontSize: 13,
     fontWeight: "700"
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 14
+  },
+  expandedBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10
   },
   segRow: {
     flexDirection: "row",
@@ -811,18 +565,18 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 10,
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "center",
+    paddingHorizontal: 6
   },
   segBtnText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "700"
   },
   switchRow: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 10,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
     gap: 10
   },
   switchTitle: {
@@ -839,12 +593,8 @@ const styles = StyleSheet.create({
   },
   themePill: {
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginVertical: 4
+    paddingVertical: 7,
+    borderRadius: 9
   },
   outlineBtn: {
     paddingHorizontal: 12,
@@ -853,30 +603,20 @@ const styles = StyleSheet.create({
     borderWidth: 1
   },
   outlineBtnText: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: "700"
   },
-  cacheTrack: {
-    height: 6,
-    borderRadius: 99,
-    overflow: "hidden"
+  diagHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
   },
-  cacheFill: {
-    height: 6,
-    borderRadius: 99
+  diagLabel: {
+    fontSize: 12.5,
+    fontWeight: "700"
   },
   diagText: {
     fontSize: 11.5,
     lineHeight: 18
-  },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10
-  },
-  brandIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 10
   }
 });

@@ -1,7 +1,9 @@
 package app.logo.localaimdreader.saf
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -37,6 +39,17 @@ class LocalSafFsModule : Module() {
         Name("LocalSafFs")
 
         Function("ping") { "LocalSafFs:ok" }
+
+        Function("readClipboardText") {
+            runCatching {
+                val ctx = appContext.reactContext ?: return@runCatching ""
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return@runCatching ""
+                val clip = cm.primaryClip ?: return@runCatching ""
+                if (clip.itemCount <= 0) return@runCatching ""
+                clip.getItemAt(0).coerceToText(ctx)?.toString() ?: ""
+            }.getOrDefault("")
+        }
 
         OnActivityResult { _, payload ->
             when (payload.requestCode) {
@@ -395,6 +408,107 @@ class LocalSafFsModule : Module() {
             DocumentsContract.deleteDocument(ctx.contentResolver, docUri)
         }
 
+        AsyncFunction("renameDocument") { treeUriStr: String, documentId: String, newName: String ->
+            val ctx = appContext.reactContext
+                ?: throw IllegalStateException("React context unavailable")
+            val clean = newName.trim().replace('/', '_')
+            require(clean.isNotEmpty()) { "名称不能为空" }
+            val treeUri = Uri.parse(treeUriStr)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+            val resolver = ctx.contentResolver
+
+            val renamedUri = DocumentsContract.renameDocument(resolver, docUri, clean)
+                ?: throw IllegalStateException("SAF 重命名失败: $clean")
+            val renamedId = DocumentsContract.getDocumentId(renamedUri)
+            val (mod, _) = queryMeta(renamedUri)
+            val actualName = queryDisplayName(renamedUri) ?: clean
+            mapOf(
+                "documentId" to renamedId,
+                "uri" to renamedUri.toString(),
+                "name" to actualName,
+                "lastModifiedMs" to mod
+            )
+        }
+
+        AsyncFunction("moveDocument") {
+            treeUriStr: String,
+            sourceDocumentId: String,
+            sourceParentDocumentId: String,
+            targetParentDocumentId: String ->
+
+            val ctx = appContext.reactContext
+                ?: throw IllegalStateException("React context unavailable")
+            val treeUri = Uri.parse(treeUriStr)
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val srcParentId = sourceParentDocumentId.ifBlank { rootId }
+            val dstParentId = targetParentDocumentId.ifBlank { rootId }
+            if (srcParentId == dstParentId) {
+                val sameUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, sourceDocumentId)
+                val (mod, _) = queryMeta(sameUri)
+                val name = queryDisplayName(sameUri) ?: ""
+                return@AsyncFunction mapOf(
+                    "documentId" to sourceDocumentId,
+                    "uri" to sameUri.toString(),
+                    "name" to name,
+                    "lastModifiedMs" to mod
+                )
+            }
+
+            val resolver = ctx.contentResolver
+            val sourceUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, sourceDocumentId)
+            val sourceParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, srcParentId)
+            val targetParentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dstParentId)
+
+            // Primary path: atomic DocumentsContract.moveDocument (API 24+)
+            val movedUri: Uri? = runCatching {
+                DocumentsContract.moveDocument(resolver, sourceUri, sourceParentUri, targetParentUri)
+            }.onFailure {
+                Log.w("LocalSafFs", "DocumentsContract.moveDocument failed, trying fallback: ${it.message}")
+            }.getOrNull()
+
+            if (movedUri != null) {
+                val movedId = DocumentsContract.getDocumentId(movedUri)
+                val (mod, _) = queryMeta(movedUri)
+                val name = queryDisplayName(movedUri) ?: ""
+                return@AsyncFunction mapOf(
+                    "documentId" to movedId,
+                    "uri" to movedUri.toString(),
+                    "name" to name,
+                    "lastModifiedMs" to mod
+                )
+            }
+
+            // Fallback path for non-directory files on ROMs whose provider lacks moveDocument
+            val (mime, displayName) = queryMimeAndName(sourceUri)
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                throw IllegalStateException("当前系统不支持直接移动文件夹")
+            }
+            val bytes = resolver.openInputStream(sourceUri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("无法读取源文件以执行移动")
+            val safeMime = mime.ifBlank { "application/octet-stream" }
+            val safeName = displayName.ifBlank { "moved_file.md" }
+            val createdUri = DocumentsContract.createDocument(resolver, targetParentUri, safeMime, safeName)
+                ?: throw IllegalStateException("在目标目录创建文件失败: $safeName")
+
+            resolver.openOutputStream(createdUri, "w")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: throw IllegalStateException("写入目标文件失败: $safeName")
+
+            // Only delete source after target write succeeded
+            DocumentsContract.deleteDocument(resolver, sourceUri)
+
+            val createdId = DocumentsContract.getDocumentId(createdUri)
+            val (mod, _) = queryMeta(createdUri)
+            val actualName = queryDisplayName(createdUri) ?: safeName
+            mapOf(
+                "documentId" to createdId,
+                "uri" to createdUri.toString(),
+                "name" to actualName,
+                "lastModifiedMs" to mod
+            )
+        }
+
         AsyncFunction("seedBenchmarkTree") { treeUriStr: String, fileCount: Int ->
             val ctx = appContext.reactContext
                 ?: throw IllegalStateException("React context unavailable")
@@ -493,6 +607,43 @@ class LocalSafFsModule : Module() {
             }
         }
         return 0L to 0L
+    }
+
+    private fun queryDisplayName(docUri: Uri): String? {
+        val ctx = appContext.reactContext ?: return null
+        ctx.contentResolver.query(
+            docUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) {
+                return c.getString(0)
+            }
+        }
+        return null
+    }
+
+    private fun queryMimeAndName(docUri: Uri): Pair<String, String> {
+        val ctx = appContext.reactContext ?: return "" to ""
+        ctx.contentResolver.query(
+            docUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            ),
+            null,
+            null,
+            null
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val mime = if (!c.isNull(0)) c.getString(0) ?: "" else ""
+                val name = if (!c.isNull(1)) c.getString(1) ?: "" else ""
+                return mime to name
+            }
+        }
+        return "" to ""
     }
 
     private fun writeUtf8Safely(resolver: ContentResolver, docUri: Uri, content: String) {

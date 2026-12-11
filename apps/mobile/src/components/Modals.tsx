@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   Modal,
@@ -10,19 +10,17 @@ import {
   TextInput,
   View
 } from "react-native";
-import {
-  buildTwentyThousandCharSample,
-  type HeadingItem,
-  type ReadingTheme,
-  type WorkspaceMode
-} from "@local-ai-reader/domain";
+import type { HeadingItem, ReadingTheme, WorkspaceMode } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
+import { KOKORO_CURATED_VOICES, type MobileFolderNode } from "../types";
+import { AppIcon, type AppIconName } from "./AppIcons";
 
-// --- 1. Quick Paste Modal (IME-safe) ---
+// --- 1. Quick Paste Modal (IME-safe + 1-Tap Clipboard Read) ---
 interface QuickPasteModalProps {
   visible: boolean;
   targetFolderName: string;
   palette: ThemePalette;
+  onReadClipboard: () => string;
   onClose: () => void;
   onCreate: (text: string, openMode: WorkspaceMode) => void;
 }
@@ -31,16 +29,18 @@ export function QuickPasteModal({
   visible,
   targetFolderName,
   palette,
+  onReadClipboard,
   onClose,
   onCreate
 }: QuickPasteModalProps) {
   const [text, setText] = useState("");
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [clipboardTip, setClipboardTip] = useState<string | null>(null);
 
   useEffect(() => {
     const showEv = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEv = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const s1 = Keyboard.addListener(showEv, (e) => setKeyboardHeight(e.endCoordinates.height));
+    const s1 = Keyboard.addListener(showEv, (e) => setKeyboardHeight(e.endCoordinates?.height ?? 0));
     const s2 = Keyboard.addListener(hideEv, () => setKeyboardHeight(0));
     return () => {
       s1.remove();
@@ -49,8 +49,28 @@ export function QuickPasteModal({
   }, []);
 
   useEffect(() => {
-    if (!visible) setText("");
-  }, [visible]);
+    if (!visible) {
+      setText("");
+      setClipboardTip(null);
+      return;
+    }
+    const clip = onReadClipboard().trim();
+    if (clip.length >= 20) {
+      setClipboardTip(`检测到剪贴板有 ${clip.length.toLocaleString()} 字`);
+    } else {
+      setClipboardTip(null);
+    }
+  }, [visible, onReadClipboard]);
+
+  const handleReadClipboard = () => {
+    const clip = onReadClipboard();
+    if (clip && clip.trim().length > 0) {
+      setText(clip);
+      setClipboardTip(null);
+    } else {
+      setClipboardTip("剪贴板暂无文本内容");
+    }
+  };
 
   const submit = (mode: WorkspaceMode) => {
     if (!text.trim()) return;
@@ -70,11 +90,12 @@ export function QuickPasteModal({
             { backgroundColor: palette.surface, borderColor: palette.border }
           ]}
         >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
           <View style={styles.sheetHeader}>
-            <View>
-              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>粘贴长文新建笔记</Text>
-              <Text style={[styles.sheetSub, { color: palette.textMuted }]}>
-                将保存到：{targetFolderName} · 支持 20,000+ 字直接粘贴
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>粘贴长文新建</Text>
+              <Text style={[styles.sheetSub, { color: palette.textMuted }]} numberOfLines={1}>
+                保存至：{targetFolderName}
               </Text>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
@@ -84,15 +105,16 @@ export function QuickPasteModal({
 
           <View style={styles.pasteActionsRow}>
             <Text style={[styles.charCount, { color: palette.textMuted }]}>
-              当前 {text.length.toLocaleString()} 字
+              {text.length > 0
+                ? `已输入 ${text.length.toLocaleString()} 字`
+                : clipboardTip || "支持 20,000+ 字直接粘贴"}
             </Text>
             <Pressable
-              onPress={() => setText(buildTwentyThousandCharSample())}
+              onPress={handleReadClipboard}
               style={[styles.tinyChip, { backgroundColor: palette.accentSoft }]}
             >
-              <Text style={[styles.tinyChipText, { color: palette.accent }]}>
-                填入 2万字压测样本
-              </Text>
+              <AppIcon name="clipboard" size={13} color={palette.accent} />
+              <Text style={[styles.tinyChipText, { color: palette.accent }]}>一键读取剪贴板</Text>
             </Pressable>
           </View>
 
@@ -116,34 +138,20 @@ export function QuickPasteModal({
           <View style={styles.submitRow}>
             <Pressable
               disabled={!text.trim()}
-              onPress={() => submit("edit")}
-              style={[
-                styles.secondaryBtn,
-                {
-                  borderColor: palette.border,
-                  backgroundColor: palette.surfaceMuted,
-                  opacity: text.trim() ? 1 : 0.45
-                }
-              ]}
-            >
-              <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>进入编辑</Text>
-            </Pressable>
-
-            <Pressable
-              disabled={!text.trim()}
               onPress={() => submit("read")}
               style={[
                 styles.secondaryBtn,
                 {
-                  borderColor: palette.accent,
-                  backgroundColor: palette.accentSoft,
+                  backgroundColor: palette.surfaceMuted,
+                  borderColor: palette.border,
                   opacity: text.trim() ? 1 : 0.45
                 }
               ]}
             >
-              <Text style={[styles.secondaryBtnText, { color: palette.accent }]}>保存并阅读</Text>
+              <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>
+                保存并阅读
+              </Text>
             </Pressable>
-
             <Pressable
               disabled={!text.trim()}
               onPress={() => submit("voice")}
@@ -155,7 +163,7 @@ export function QuickPasteModal({
                 }
               ]}
             >
-              <Text style={styles.primaryBtnText}>直接朗读</Text>
+              <Text style={styles.primaryBtnText}>保存并听读</Text>
             </Pressable>
           </View>
         </View>
@@ -164,9 +172,10 @@ export function QuickPasteModal({
   );
 }
 
-// --- 2. TOC Sheet ---
+// --- 2. Unified TOC Sheet (highlights ONLY current chapter) ---
 interface TocSheetProps {
   visible: boolean;
+  title: string;
   headings: HeadingItem[];
   activeSegmentIndex: number;
   palette: ThemePalette;
@@ -176,12 +185,22 @@ interface TocSheetProps {
 
 export function TocSheet({
   visible,
+  title,
   headings,
   activeSegmentIndex,
   palette,
   onClose,
   onSelectHeading
 }: TocSheetProps) {
+  const currentHeadingIdx = useMemo(() => {
+    let best = -1;
+    for (let i = 0; i < headings.length; i++) {
+      if (headings[i]!.segmentIndex <= activeSegmentIndex) best = i;
+      else break;
+    }
+    return best;
+  }, [headings, activeSegmentIndex]);
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -189,26 +208,30 @@ export function TocSheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "72%" }
+            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "74%" }
           ]}
         >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
           <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>
-              文档目录（{headings.length}）
-            </Text>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>文档目录</Text>
+              <Text style={[styles.sheetSub, { color: palette.textMuted }]} numberOfLines={1}>
+                {title} · {headings.length} 节
+              </Text>
+            </View>
             <Pressable onPress={onClose} hitSlop={10}>
               <Text style={[styles.closeLink, { color: palette.textSecondary }]}>关闭</Text>
             </Pressable>
           </View>
 
-          {headings.length === 0 ? (
-            <Text style={[styles.emptyHint, { color: palette.textMuted }]}>
-              当前文档未检测到 Markdown 标题（# / ## / ###）。
-            </Text>
-          ) : (
-            <ScrollView style={styles.tocList} showsVerticalScrollIndicator={false}>
-              {headings.map((h) => {
-                const isNear = h.segmentIndex <= activeSegmentIndex;
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 4 }}>
+            {headings.length === 0 ? (
+              <Text style={[styles.emptyHint, { color: palette.textMuted }]}>
+                本文档未检测到 Markdown 标题（# / ## / ###）。
+              </Text>
+            ) : (
+              headings.map((h, i) => {
+                const isCurrent = i === currentHeadingIdx;
                 return (
                   <Pressable
                     key={h.id}
@@ -217,23 +240,24 @@ export function TocSheet({
                       onClose();
                     }}
                     style={[
-                      styles.tocItem,
+                      styles.tocRow,
                       {
                         paddingLeft: 12 + Math.max(0, h.level - 1) * 14,
-                        borderBottomColor: palette.border
+                        backgroundColor: isCurrent ? palette.accentSoft : "transparent"
                       }
                     ]}
                   >
                     <Text
-                      numberOfLines={2}
+                      numberOfLines={1}
                       style={[
                         styles.tocText,
                         {
-                          color: isNear ? palette.accent : palette.textPrimary,
-                          fontWeight: h.level <= 2 ? "700" : "500"
+                          color: isCurrent ? palette.accent : palette.textPrimary,
+                          fontWeight: isCurrent || h.level === 1 ? "700" : "500"
                         }
                       ]}
                     >
+                      {isCurrent ? "▶ " : ""}
                       {h.text}
                     </Text>
                     <Text style={[styles.tocSeg, { color: palette.textMuted }]}>
@@ -241,16 +265,129 @@ export function TocSheet({
                     </Text>
                   </Pressable>
                 );
-              })}
-            </ScrollView>
-          )}
+              })
+            )}
+          </ScrollView>
         </View>
       </View>
     </Modal>
   );
 }
 
-// --- 3. Typography & Theme Sheet ---
+// --- 3. Unified Voice Picker Sheet (with inline audition) ---
+interface VoicePickerSheetProps {
+  visible: boolean;
+  activeVoiceId: number;
+  palette: ThemePalette;
+  onClose: () => void;
+  onSelectVoice: (voiceId: number) => void;
+  onAuditionVoice: (voiceId: number) => void;
+}
+
+export function VoicePickerSheet({
+  visible,
+  activeVoiceId,
+  palette,
+  onClose,
+  onSelectVoice,
+  onAuditionVoice
+}: VoicePickerSheetProps) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={styles.backdropDismiss} onPress={onClose} />
+        <View
+          style={[
+            styles.sheet,
+            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "78%" }
+          ]}
+        >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
+          <View style={styles.sheetHeader}>
+            <View>
+              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>选择朗读音色</Text>
+              <Text style={[styles.sheetSub, { color: palette.textMuted }]}>
+                纯离线 24kHz · 点右侧试听对比，点整行立即切换
+              </Text>
+            </View>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Text style={[styles.closeLink, { color: palette.textSecondary }]}>完成</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {KOKORO_CURATED_VOICES.map((v) => {
+              const selected = v.id === activeVoiceId;
+              const badgeColor =
+                v.group === "中文女声"
+                  ? palette.accent
+                  : v.group === "中文男声"
+                    ? "#3B6B8C"
+                    : "#9E6B38";
+              const badgeBg =
+                v.group === "中文女声"
+                  ? palette.accentSoft
+                  : v.group === "中文男声"
+                    ? "rgba(59,107,140,0.12)"
+                    : "rgba(158,107,56,0.14)";
+              return (
+                <Pressable
+                  key={v.id}
+                  onPress={() => {
+                    onSelectVoice(v.id);
+                    onClose();
+                  }}
+                  style={[
+                    styles.voiceRow,
+                    {
+                      backgroundColor: selected ? palette.accentSoft : palette.bg,
+                      borderColor: selected ? palette.accent : palette.border
+                    }
+                  ]}
+                >
+                  <View style={[styles.voiceAvatar, { backgroundColor: badgeBg }]}>
+                    <Text style={[styles.voiceAvatarText, { color: badgeColor }]}>
+                      {v.group === "中文女声" ? "女" : v.group === "中文男声" ? "男" : "EN"}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.voiceTitle,
+                        { color: selected ? palette.accent : palette.textPrimary }
+                      ]}
+                    >
+                      {v.label}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.voiceSub, { color: palette.textMuted }]}>
+                      {v.subtitle}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      onAuditionVoice(v.id);
+                    }}
+                    hitSlop={6}
+                    style={[styles.auditionBtn, { backgroundColor: palette.surfaceMuted }]}
+                  >
+                    <AppIcon name="play" size={11} color={palette.textPrimary} />
+                    <Text style={[styles.auditionBtnText, { color: palette.textPrimary }]}>
+                      试听
+                    </Text>
+                  </Pressable>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// --- 4. Typography & Theme Sheet ---
 interface TypographySheetProps {
   visible: boolean;
   readingTheme: ReadingTheme;
@@ -273,9 +410,9 @@ export function TypographySheet({
   onChangeTypography
 }: TypographySheetProps) {
   const themes: { id: ReadingTheme; label: string; bg: string; fg: string }[] = [
-    { id: "light", label: "浅灰护眼", bg: "#F6F7F5", fg: "#1A221E" },
-    { id: "paper", label: "暖纸阅读", bg: "#F5F1E8", fg: "#2A241B" },
-    { id: "dark", label: "夜间深色", bg: "#121614", fg: "#E9EFEA" }
+    { id: "light", label: "浅灰护眼", bg: "#F6F8F6", fg: "#1C241E" },
+    { id: "paper", label: "暖纸阅读", bg: "#F5EFE1", fg: "#2E251A" },
+    { id: "dark", label: "夜间深色", bg: "#171C19", fg: "#E6EFE9" }
   ];
 
   return (
@@ -288,8 +425,9 @@ export function TypographySheet({
             { backgroundColor: palette.surface, borderColor: palette.border }
           ]}
         >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
           <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>外观与阅读排版</Text>
+            <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>外观与排版</Text>
             <Pressable onPress={onClose} hitSlop={10}>
               <Text style={[styles.closeLink, { color: palette.textSecondary }]}>完成</Text>
             </Pressable>
@@ -383,7 +521,107 @@ export function TypographySheet({
   );
 }
 
-// --- 4. External Edit Conflict Modal ---
+// --- 5. Unified Action Sheet for Menus & Folder Management ---
+export interface ActionSheetOption {
+  id: string;
+  icon: AppIconName;
+  title: string;
+  subtitle: string;
+  danger?: boolean;
+  onPress: () => void;
+}
+
+interface ActionMenuSheetProps {
+  visible: boolean;
+  title: string;
+  subtitle?: string;
+  options: ActionSheetOption[];
+  palette: ThemePalette;
+  onClose: () => void;
+}
+
+export function ActionMenuSheet({
+  visible,
+  title,
+  subtitle,
+  options,
+  palette,
+  onClose
+}: ActionMenuSheetProps) {
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={styles.backdropDismiss} onPress={onClose} />
+        <View
+          style={[
+            styles.sheet,
+            { backgroundColor: palette.surface, borderColor: palette.border }
+          ]}
+        >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
+          <View style={styles.sheetHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>{title}</Text>
+              {subtitle ? (
+                <Text style={[styles.sheetSub, { color: palette.textMuted }]} numberOfLines={1}>
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Text style={[styles.closeLink, { color: palette.textSecondary }]}>取消</Text>
+            </Pressable>
+          </View>
+
+          <View style={{ gap: 8 }}>
+            {options.map((opt) => (
+              <Pressable
+                key={opt.id}
+                onPress={() => {
+                  onClose();
+                  opt.onPress();
+                }}
+                style={[
+                  styles.actionMenuCard,
+                  { backgroundColor: palette.bg, borderColor: palette.border }
+                ]}
+              >
+                <View
+                  style={[
+                    styles.actionMenuIcon,
+                    { backgroundColor: opt.danger ? palette.dangerSoft : palette.accentSoft }
+                  ]}
+                >
+                  <AppIcon
+                    name={opt.icon}
+                    size={19}
+                    color={opt.danger ? palette.danger : palette.accent}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.actionMenuTitle,
+                      { color: opt.danger ? palette.danger : palette.textPrimary }
+                    ]}
+                  >
+                    {opt.title}
+                  </Text>
+                  <Text style={[styles.actionMenuSub, { color: palette.textMuted }]}>
+                    {opt.subtitle}
+                  </Text>
+                </View>
+                <AppIcon name="chevron-right" size={16} color={palette.textMuted} />
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// --- 6. External Edit Conflict Modal ---
 interface ConflictModalProps {
   visible: boolean;
   fileName: string;
@@ -410,14 +648,13 @@ export function ConflictModal({
             { backgroundColor: palette.surface, borderColor: palette.border }
           ]}
         >
-          <Text style={[styles.dialogTitle, { color: palette.warning }]}>
+          <Text style={[styles.dialogTitle, { color: palette.textPrimary }]}>
             检测到外部修改冲突
           </Text>
           <Text style={[styles.dialogDesc, { color: palette.textSecondary }]}>
-            「{fileName}」在磁盘上已被其他应用修改（mtime 发生变化）。为防止覆盖他人或云盘同步内容，请选择处理方式：
+            磁盘上的「{fileName}」在你编辑期间已被其他应用更新。为避免覆盖丢失内容，请选择处理方式：
           </Text>
-
-          <View style={styles.dialogActions}>
+          <View style={styles.dialogStack}>
             <Pressable
               onPress={onSaveAsCopy}
               style={[styles.primaryBtnFull, { backgroundColor: palette.accent }]}
@@ -447,7 +684,7 @@ export function ConflictModal({
   );
 }
 
-// --- 5. Create Folder Modal ---
+// --- 7. Create Folder Modal ---
 interface CreateFolderModalProps {
   visible: boolean;
   parentPath: string;
@@ -500,7 +737,10 @@ export function CreateFolderModal({
           <View style={styles.dialogRow}>
             <Pressable
               onPress={onClose}
-              style={[styles.secondaryBtn, { backgroundColor: palette.surfaceMuted, borderColor: palette.border }]}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: palette.surfaceMuted, borderColor: palette.border }
+              ]}
             >
               <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>取消</Text>
             </Pressable>
@@ -519,6 +759,288 @@ export function CreateFolderModal({
               <Text style={styles.primaryBtnText}>创建</Text>
             </Pressable>
           </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// --- 8. Rename Folder Modal ---
+interface RenameFolderModalProps {
+  visible: boolean;
+  initialName: string;
+  folderPath: string;
+  palette: ThemePalette;
+  onClose: () => void;
+  onConfirm: (newName: string) => void;
+}
+
+export function RenameFolderModal({
+  visible,
+  initialName,
+  folderPath,
+  palette,
+  onClose,
+  onConfirm
+}: RenameFolderModalProps) {
+  const [name, setName] = useState(initialName);
+
+  useEffect(() => {
+    if (visible) setName(initialName);
+  }, [visible, initialName]);
+
+  const canSave = name.trim().length > 0 && name.trim() !== initialName;
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.centerBackdrop}>
+        <View
+          style={[
+            styles.dialog,
+            { backgroundColor: palette.surface, borderColor: palette.border }
+          ]}
+        >
+          <Text style={[styles.dialogTitle, { color: palette.textPrimary }]}>重命名目录</Text>
+          <Text style={[styles.sheetSub, { color: palette.textMuted, marginBottom: 12 }]}>
+            原路径：{folderPath}
+          </Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="输入新的目录名称"
+            placeholderTextColor={palette.textMuted}
+            autoFocus
+            selectTextOnFocus
+            style={[
+              styles.singleInput,
+              {
+                backgroundColor: palette.bg,
+                borderColor: palette.border,
+                color: palette.textPrimary
+              }
+            ]}
+          />
+          <View style={styles.dialogRow}>
+            <Pressable
+              onPress={onClose}
+              style={[
+                styles.secondaryBtn,
+                { backgroundColor: palette.surfaceMuted, borderColor: palette.border }
+              ]}
+            >
+              <Text style={[styles.secondaryBtnText, { color: palette.textPrimary }]}>取消</Text>
+            </Pressable>
+            <Pressable
+              disabled={!canSave}
+              onPress={() => {
+                if (!canSave) return;
+                onConfirm(name.trim());
+                onClose();
+              }}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: palette.accent, opacity: canSave ? 1 : 0.45 }
+              ]}
+            >
+              <Text style={styles.primaryBtnText}>保存</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+// --- 9. Move Items To Folder Sheet ---
+interface MoveToFolderModalProps {
+  visible: boolean;
+  itemCount: number;
+  sourceFolderPaths: string[];
+  folders: MobileFolderNode[];
+  rootFolderPath: string;
+  canCreateFolder: boolean;
+  palette: ThemePalette;
+  onClose: () => void;
+  onSelectFolder: (targetFolderPath: string) => void;
+  onCreateAndMove?: (parentPath: string, folderName: string) => Promise<void>;
+}
+
+export function MoveToFolderModal({
+  visible,
+  itemCount,
+  sourceFolderPaths,
+  folders,
+  rootFolderPath,
+  canCreateFolder,
+  palette,
+  onClose,
+  onSelectFolder,
+  onCreateAndMove
+}: MoveToFolderModalProps) {
+  const [creatingInline, setCreatingInline] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setCreatingInline(false);
+      setNewName("");
+      setBusy(false);
+    }
+  }, [visible]);
+
+  const orderedFolders = useMemo(() => {
+    const byParent = new Map<string | null, MobileFolderNode[]>();
+    for (const f of folders) {
+      const list = byParent.get(f.parentPath) ?? [];
+      list.push(f);
+      byParent.set(f.parentPath, list);
+    }
+    for (const list of byParent.values()) {
+      list.sort((a, b) => {
+        const pa = a.isPinned ? 1 : 0;
+        const pb = b.isPinned ? 1 : 0;
+        if (pa !== pb) return pb - pa;
+        return a.name.localeCompare(b.name, "zh-Hans");
+      });
+    }
+    const out: { folder: MobileFolderNode; depth: number }[] = [];
+    const walk = (parentPath: string | null, depth: number) => {
+      const children = byParent.get(parentPath) ?? [];
+      for (const child of children) {
+        out.push({ folder: child, depth });
+        walk(child.path, depth + 1);
+      }
+    };
+    walk(null, 0);
+    return out;
+  }, [folders]);
+
+  const singleSourcePath =
+    sourceFolderPaths.length > 0 && new Set(sourceFolderPaths).size === 1
+      ? sourceFolderPaths[0]
+      : null;
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={styles.backdropDismiss} onPress={onClose} />
+        <View
+          style={[
+            styles.sheet,
+            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "76%" }
+          ]}
+        >
+          <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
+          <View style={styles.sheetHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>移动到目录</Text>
+              <Text style={[styles.sheetSub, { color: palette.textMuted }]}>
+                已选 {itemCount} 项资料 · 选择目标文件夹
+              </Text>
+            </View>
+            {canCreateFolder && onCreateAndMove && (
+              <Pressable
+                onPress={() => setCreatingInline((v) => !v)}
+                style={[styles.inlineCreateChip, { backgroundColor: palette.accentSoft }]}
+              >
+                <AppIcon name="folder-plus" size={14} color={palette.accent} />
+                <Text style={[styles.inlineCreateChipText, { color: palette.accent }]}>
+                  新建目录
+                </Text>
+              </Pressable>
+            )}
+            <Pressable onPress={onClose} hitSlop={10}>
+              <Text style={[styles.closeLink, { color: palette.textSecondary }]}>取消</Text>
+            </Pressable>
+          </View>
+
+          {creatingInline && onCreateAndMove && (
+            <View
+              style={[
+                styles.inlineCreateBox,
+                { backgroundColor: palette.bg, borderColor: palette.border }
+              ]}
+            >
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="输入新目录名，创建并直接移入"
+                placeholderTextColor={palette.textMuted}
+                autoFocus
+                style={[styles.inlineCreateInput, { color: palette.textPrimary }]}
+              />
+              <Pressable
+                disabled={!newName.trim() || busy}
+                onPress={async () => {
+                  if (!newName.trim() || busy) return;
+                  setBusy(true);
+                  try {
+                    await onCreateAndMove(rootFolderPath, newName.trim());
+                    onClose();
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                style={[
+                  styles.inlineCreateConfirm,
+                  {
+                    backgroundColor: palette.accent,
+                    opacity: newName.trim() && !busy ? 1 : 0.45
+                  }
+                ]}
+              >
+                <Text style={styles.inlineCreateConfirmText}>
+                  {busy ? "处理中" : "创建并移入"}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+            {orderedFolders.map(({ folder, depth }) => {
+              const isSame = singleSourcePath === folder.path;
+              return (
+                <Pressable
+                  key={folder.path}
+                  disabled={isSame}
+                  onPress={() => {
+                    onSelectFolder(folder.path);
+                    onClose();
+                  }}
+                  style={[
+                    styles.moveFolderRow,
+                    {
+                      paddingLeft: 12 + Math.min(depth, 4) * 18,
+                      backgroundColor: isSame ? palette.surfaceMuted : palette.bg,
+                      borderColor: palette.border,
+                      opacity: isSame ? 0.55 : 1
+                    }
+                  ]}
+                >
+                  <AppIcon
+                    name="folder"
+                    size={17}
+                    color={folder.isPinned ? palette.accent : palette.textSecondary}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.moveFolderName, { color: palette.textPrimary }]}
+                  >
+                    {depth === 0 ? `${folder.name}（根目录）` : folder.name}
+                  </Text>
+                  {folder.isPinned && (
+                    <AppIcon name="pin" size={12} color={palette.accent} />
+                  )}
+                  {isSame && (
+                    <Text style={[styles.moveFolderSame, { color: palette.textMuted }]}>
+                      当前所在
+                    </Text>
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
       </View>
     </Modal>
@@ -545,14 +1067,22 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 22,
     borderTopWidth: 1,
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 24
+    paddingTop: 10,
+    paddingBottom: 26
+  },
+  sheetHandle: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: 12
   },
   sheetHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 12
+    marginBottom: 12,
+    gap: 10
   },
   sheetTitle: {
     fontSize: 17,
@@ -576,6 +1106,9 @@ const styles = StyleSheet.create({
     fontSize: 12
   },
   tinyChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 99
@@ -586,19 +1119,19 @@ const styles = StyleSheet.create({
   },
   pasteInput: {
     height: 190,
-    borderWidth: 1,
     borderRadius: 14,
+    borderWidth: 1,
     padding: 12,
     fontSize: 14,
-    lineHeight: 21,
-    marginBottom: 14
+    lineHeight: 20,
+    marginBottom: 12
   },
   submitRow: {
     flexDirection: "row",
-    gap: 8
+    gap: 10
   },
   primaryBtn: {
-    flex: 1,
+    flex: 1.2,
     height: 44,
     borderRadius: 12,
     alignItems: "center",
@@ -618,32 +1151,68 @@ const styles = StyleSheet.create({
     justifyContent: "center"
   },
   secondaryBtnText: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "600"
   },
-  tocList: {
-    maxHeight: 380
-  },
-  tocItem: {
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+  tocRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 10
+    paddingVertical: 11,
+    paddingRight: 10,
+    borderRadius: 10,
+    gap: 8
   },
   tocText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20
+    fontSize: 14
   },
   tocSeg: {
     fontSize: 11.5
   },
   emptyHint: {
+    textAlign: "center",
+    paddingVertical: 28,
+    fontSize: 13
+  },
+  voiceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 11,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 11
+  },
+  voiceAvatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  voiceAvatarText: {
     fontSize: 13,
-    paddingVertical: 24,
-    textAlign: "center"
+    fontWeight: "800"
+  },
+  voiceTitle: {
+    fontSize: 14.5,
+    fontWeight: "700"
+  },
+  voiceSub: {
+    fontSize: 11.5,
+    marginTop: 2
+  },
+  auditionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99
+  },
+  auditionBtnText: {
+    fontSize: 12,
+    fontWeight: "700"
   },
   sectionLabel: {
     fontSize: 13,
@@ -653,11 +1222,11 @@ const styles = StyleSheet.create({
   themeRow: {
     flexDirection: "row",
     gap: 10,
-    marginBottom: 18
+    marginBottom: 16
   },
   themeCard: {
     flex: 1,
-    height: 48,
+    height: 46,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center"
@@ -667,23 +1236,45 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   controlRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
     marginBottom: 14
   },
   stepperRow: {
     flexDirection: "row",
-    gap: 8
+    gap: 10
   },
   stepBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
   },
   stepBtnText: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: "700"
+  },
+  actionMenuCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 12
+  },
+  actionMenuIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  actionMenuTitle: {
+    fontSize: 14.5,
+    fontWeight: "700"
+  },
+  actionMenuSub: {
+    fontSize: 11.5,
+    marginTop: 2
   },
   dialog: {
     borderRadius: 18,
@@ -697,10 +1288,10 @@ const styles = StyleSheet.create({
   },
   dialogDesc: {
     fontSize: 13.5,
-    lineHeight: 21,
+    lineHeight: 20,
     marginBottom: 16
   },
-  dialogActions: {
+  dialogStack: {
     gap: 10
   },
   primaryBtnFull: {
@@ -727,8 +1318,8 @@ const styles = StyleSheet.create({
   },
   singleInput: {
     height: 44,
-    borderWidth: 1,
     borderRadius: 12,
+    borderWidth: 1,
     paddingHorizontal: 12,
     fontSize: 14.5,
     marginBottom: 14
@@ -736,5 +1327,62 @@ const styles = StyleSheet.create({
   dialogRow: {
     flexDirection: "row",
     gap: 10
+  },
+  inlineCreateChip: {
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4
+  },
+  inlineCreateChipText: {
+    fontSize: 12,
+    fontWeight: "700"
+  },
+  inlineCreateBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 8,
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8
+  },
+  inlineCreateInput: {
+    flex: 1,
+    height: 36,
+    paddingHorizontal: 8,
+    fontSize: 13.5
+  },
+  inlineCreateConfirm: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  inlineCreateConfirmText: {
+    color: "#FFFFFF",
+    fontSize: 12.5,
+    fontWeight: "700"
+  },
+  moveFolderRow: {
+    height: 46,
+    paddingRight: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9
+  },
+  moveFolderName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "600"
+  },
+  moveFolderSame: {
+    fontSize: 11.5,
+    fontWeight: "600"
   }
 });

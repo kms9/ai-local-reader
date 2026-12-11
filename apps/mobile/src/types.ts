@@ -7,11 +7,13 @@ import type {
 } from "@local-ai-reader/domain";
 import type { TtsModelId } from "local-media-tts";
 
-export type MainTab = "library" | "files" | "settings";
+export type MainTab = "library" | "settings";
+
+export type LibrarySubTab = "recent" | "directory";
 
 export type ActiveOverlay =
   | { type: "none" }
-  | { type: "workspace"; itemId: string; initialMode: WorkspaceMode }
+  | { type: "workspace"; itemId: string; initialMode: WorkspaceMode; returnTo?: "tab" | "audioPlayer" }
   | { type: "audioPlayer" };
 
 export type ItemSource = "saf" | "local" | "imported_audio" | "sample";
@@ -21,6 +23,9 @@ export interface MobileReaderItem extends ReaderItem {
   safDocumentId?: string;
   safUri?: string;
   safLastModifiedMs?: number;
+  lastListenedAt?: number;
+  isPinned?: boolean;
+  fileModifiedMs?: number;
 }
 
 export interface MobileFolderNode {
@@ -28,11 +33,14 @@ export interface MobileFolderNode {
   name: string;
   parentPath: string | null;
   safDocumentId?: string;
+  isPinned?: boolean;
 }
 
 export interface MobileVoiceOption {
   id: number;
   label: string;
+  shortLabel: string;
+  subtitle: string;
   group: "中文女声" | "中文男声" | "中英双语";
 }
 
@@ -107,14 +115,14 @@ export const DEFAULT_SETTINGS: MobileSettings = {
 };
 
 export const KOKORO_CURATED_VOICES: MobileVoiceOption[] = [
-  { id: 45, label: "知性中文女声（zf_045 · 推荐）", group: "中文女声" },
-  { id: 3, label: "清亮中文女声（zf_003）", group: "中文女声" },
-  { id: 18, label: "柔和中文女声（zf_018）", group: "中文女声" },
-  { id: 50, label: "温暖中文女声（zf_050）", group: "中文女声" },
-  { id: 60, label: "沉稳中文男声（zm_060）", group: "中文男声" },
-  { id: 75, label: "播客中文男声（zm_075）", group: "中文男声" },
-  { id: 90, label: "低沉中文男声（zm_090）", group: "中文男声" },
-  { id: 0, label: "英文自然女声（af_maple）", group: "中英双语" }
+  { id: 45, label: "知性中文女声（推荐）", shortLabel: "知性女声", subtitle: "清晰自然 · 适合长文与技术资料", group: "中文女声" },
+  { id: 3, label: "清亮中文女声", shortLabel: "清亮女声", subtitle: "吐字明快 · 适合通勤快听", group: "中文女声" },
+  { id: 18, label: "柔和中文女声", shortLabel: "柔和女声", subtitle: "温和舒缓 · 适合晚间助眠", group: "中文女声" },
+  { id: 50, label: "温暖中文女声", shortLabel: "温暖女声", subtitle: "亲切沉静 · 适合散文随笔", group: "中文女声" },
+  { id: 60, label: "沉稳中文男声", shortLabel: "沉稳男声", subtitle: "稳重克制 · 适合商业与深度分析", group: "中文男声" },
+  { id: 75, label: "播客中文男声", shortLabel: "播客男声", subtitle: "口语自然 · 适合对谈与科普", group: "中文男声" },
+  { id: 90, label: "低沉中文男声", shortLabel: "低沉男声", subtitle: "磁性厚重 · 适合历史与传记", group: "中文男声" },
+  { id: 0, label: "英文自然女声", shortLabel: "英文女声", subtitle: "地道美音 · 适合纯英文资料", group: "中英双语" }
 ];
 
 export const SPEED_PRESETS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];

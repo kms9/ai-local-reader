@@ -23,7 +23,9 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           last_audio_pos_ms INTEGER DEFAULT 0,
           audio_duration_ms INTEGER DEFAULT 0,
           last_mode TEXT DEFAULT 'read',
-          last_opened_at INTEGER DEFAULT 0
+          last_opened_at INTEGER DEFAULT 0,
+          last_listened_at INTEGER DEFAULT 0,
+          is_pinned INTEGER DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS local_docs (
           id TEXT PRIMARY KEY NOT NULL,
@@ -54,6 +56,15 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           updated_at INTEGER NOT NULL
         );
       `);
+      // Safe non-destructive schema migration for existing installs
+      const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(item_progress);");
+      const colNames = new Set(cols.map((c) => c.name));
+      if (!colNames.has("last_listened_at")) {
+        await db.execAsync("ALTER TABLE item_progress ADD COLUMN last_listened_at INTEGER DEFAULT 0;");
+      }
+      if (!colNames.has("is_pinned")) {
+        await db.execAsync("ALTER TABLE item_progress ADD COLUMN is_pinned INTEGER DEFAULT 0;");
+      }
       return db;
     })();
   }
@@ -119,6 +130,8 @@ export interface PersistedProgressRow {
   audioDurationMs: number;
   lastMode: WorkspaceMode;
   lastOpenedAt: number;
+  lastListenedAt: number;
+  isPinned: boolean;
 }
 
 export async function loadAllProgress(): Promise<Record<string, PersistedProgressRow>> {
@@ -132,6 +145,8 @@ export async function loadAllProgress(): Promise<Record<string, PersistedProgres
     audio_duration_ms: number;
     last_mode: string;
     last_opened_at: number;
+    last_listened_at?: number;
+    is_pinned?: number;
   }>("SELECT * FROM item_progress;");
 
   const map: Record<string, PersistedProgressRow> = {};
@@ -144,7 +159,9 @@ export async function loadAllProgress(): Promise<Record<string, PersistedProgres
       lastAudioPositionMs: r.last_audio_pos_ms ?? 0,
       audioDurationMs: r.audio_duration_ms ?? 0,
       lastMode: (r.last_mode as WorkspaceMode) || "read",
-      lastOpenedAt: r.last_opened_at ?? 0
+      lastOpenedAt: r.last_opened_at ?? 0,
+      lastListenedAt: r.last_listened_at ?? 0,
+      isPinned: Boolean(r.is_pinned)
     };
   }
   return map;
@@ -155,8 +172,9 @@ export async function upsertProgress(row: PersistedProgressRow): Promise<void> {
   await db.runAsync(
     `INSERT INTO item_progress (
       item_id, last_read_seg, last_listen_seg, total_segments,
-      last_audio_pos_ms, audio_duration_ms, last_mode, last_opened_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      last_audio_pos_ms, audio_duration_ms, last_mode, last_opened_at,
+      last_listened_at, is_pinned
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(item_id) DO UPDATE SET
       last_read_seg = excluded.last_read_seg,
       last_listen_seg = excluded.last_listen_seg,
@@ -164,7 +182,9 @@ export async function upsertProgress(row: PersistedProgressRow): Promise<void> {
       last_audio_pos_ms = excluded.last_audio_pos_ms,
       audio_duration_ms = excluded.audio_duration_ms,
       last_mode = excluded.last_mode,
-      last_opened_at = excluded.last_opened_at;`,
+      last_opened_at = excluded.last_opened_at,
+      last_listened_at = excluded.last_listened_at,
+      is_pinned = excluded.is_pinned;`,
     [
       row.itemId,
       row.lastReadSegmentIndex,
@@ -173,7 +193,9 @@ export async function upsertProgress(row: PersistedProgressRow): Promise<void> {
       row.lastAudioPositionMs,
       row.audioDurationMs,
       row.lastMode,
-      row.lastOpenedAt
+      row.lastOpenedAt,
+      row.lastListenedAt ?? 0,
+      row.isPinned ? 1 : 0
     ]
   );
 }
@@ -230,6 +252,29 @@ export async function upsertLocalDoc(doc: LocalDocRow): Promise<void> {
 export async function deleteLocalDoc(id: string): Promise<void> {
   const db = await getDb();
   await db.runAsync("DELETE FROM local_docs WHERE id = ?;", [id]);
+}
+
+export async function updateLocalDocFolder(id: string, folderPath: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("UPDATE local_docs SET folder_path = ? WHERE id = ?;", [folderPath, id]);
+}
+
+export async function migrateProgressId(oldItemId: string, newItemId: string): Promise<void> {
+  if (!oldItemId || !newItemId || oldItemId === newItemId) return;
+  const db = await getDb();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO item_progress (
+      item_id, last_read_seg, last_listen_seg, total_segments,
+      last_audio_pos_ms, audio_duration_ms, last_mode, last_opened_at,
+      last_listened_at, is_pinned
+    )
+    SELECT ?, last_read_seg, last_listen_seg, total_segments,
+      last_audio_pos_ms, audio_duration_ms, last_mode, last_opened_at,
+      last_listened_at, is_pinned
+    FROM item_progress WHERE item_id = ?;`,
+    [newItemId, oldItemId]
+  );
+  await db.runAsync("DELETE FROM item_progress WHERE item_id = ?;", [oldItemId]);
 }
 
 export interface ImportedAudioRow {
@@ -302,6 +347,11 @@ export async function upsertImportedAudio(audio: ImportedAudioRow): Promise<void
 export async function deleteImportedAudio(id: string): Promise<void> {
   const db = await getDb();
   await db.runAsync("DELETE FROM imported_audios WHERE id = ?;", [id]);
+}
+
+export async function updateImportedAudioFolder(id: string, folderPath: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync("UPDATE imported_audios SET folder_path = ? WHERE id = ?;", [folderPath, id]);
 }
 
 export interface CustomPronunciationRow {
