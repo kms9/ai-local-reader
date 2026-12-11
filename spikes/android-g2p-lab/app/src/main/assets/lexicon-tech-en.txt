@@ -1,0 +1,671 @@
+ltra ˈ A
+palantir p ə l ˈ æ n t ɪ ɹ
+json ʤ ˈ A s ᵊ n
+jsonl ʤ ˈ A s ᵊ n ˈ ɛ l
+jsonrpc ʤ ˈ A s ᵊ n ˈ ɑ ɹ p ˈ i s ˈ i
+onnx ˈ ɑ n ɪ k s
+sqlite s ˈ i k w ə l l ˈ I t
+mysql m ˈ I s ˈ i k w ə l
+postgres p ˈ O s t ɡ ɹ ɛ s
+postgresql p ˈ O s t ɡ ɹ ɛ s k j ˈ u ˈ ɛ l
+duckdb d ˈ ʌ k d ˈ i b ˈ i
+clickhouse k l ˈ ɪ k h W s
+redis ɹ ˈ ɛ d ɪ s
+mongodb m ˈ ɑ ŋ ɡ O d ˈ i b ˈ i
+elasticsearch ɪ l ˈ æ s t ɪ k s ˈ ɜ ɹ ʧ
+milvus m ˈ ɪ l v ə s
+qdrant k j ˈ u d ɹ ə n t
+weaviate w ˈ i v i A t
+pinecone p ˈ I n k O n
+faiss f ˈ A s
+hnsw ˈ A ʧ ˈ ɛ n ˈ ɛ s d ˈ ʌ b ᵊ l j u
+github ɡ ˈ ɪ t h ʌ b
+gitlab ɡ ˈ ɪ t l æ b
+gitignore ɡ ˈ ɪ t ɪ ɡ n ˈ ɔ ɹ
+macos m ˈ æ k ˈ O ˈ ɛ s
+hyperos h ˈ I p ə ɹ ˈ O ˈ ɛ s
+harmonyos h ˈ ɑ ɹ m ə n i ˈ O ˈ ɛ s
+coloros k ˈ ʌ l ə ɹ ˈ O ˈ ɛ s
+originos ˈ ɔ ɹ ɪ ʤ ɪ n ˈ O ˈ ɛ s
+oneui w ˈ ʌ n j ˈ u ˈ I
+miui m ˈ i j ˈ u ˈ I
+emui ˈ i ˈ ɛ m j ˈ u ˈ I
+aosp ˈ A ˈ O ˈ ɛ s p ˈ i
+androidx ˈ æ n d ɹ Y d ˈ ɛ k s
+jetpack ʤ ˈ ɛ t p æ k
+okhttp ˈ O k ˈ A ˈ A ʧ t ˈ i t ˈ i p ˈ i
+gson ʤ ˈ i s ᵊ n
+moshi m ˈ O ʃ i
+camerax k ˈ æ m ə ɹ ə ˈ ɛ k s
+mlkit ˈ ɛ m ˈ ɛ l k ˈ ɪ t
+arcore ˈ A ˈ ɑ ɹ k ˈ ɔ ɹ
+workmanager w ˈ ɜ ɹ k m ˈ æ n ɪ ʤ ə ɹ
+androidstudio ˈ æ n d ɹ Y d s t ˈ u d i O
+typescript t ˈ I p s k ɹ ɪ p t
+javascript ʤ ˈ ɑ v ə s k ɹ ɪ p t
+tsconfig t ˈ i ˈ ɛ s k ə n f ˈ ɪ ɡ
+nodejs n ˈ O d ʤ ˈ A ˈ ɛ s
+nextjs n ˈ ɛ k s t ʤ ˈ A ˈ ɛ s
+reactjs ɹ i ˈ æ k t ʤ ˈ A ˈ ɛ s
+vuejs v j ˈ u ʤ ˈ A ˈ ɛ s
+pytorch p ˈ I t ɔ ɹ ʧ
+tensorflow t ˈ ɛ n s ə ɹ f l O
+keras k ˈ ɛ ɹ ə s
+vllm v ˈ i ˈ ɛ l ˈ ɛ l ˈ ɛ m
+sglang ˈ ɛ s ʤ ˈ i l ˈ æ ŋ
+ollama O l ˈ ɑ m ə
+lmstudio ˈ ɛ l ˈ ɛ m s t ˈ u d i O
+llamacpp l ˈ ɑ m ə s ˈ i p ˈ i p ˈ i
+tensorrt t ˈ ɛ n s ə ɹ ˈ ɑ ɹ t ˈ i
+openvino ˈ O p ᵊ n v ˈ i n O
+coreml k ˈ ɔ ɹ ˈ ɛ m ˈ ɛ l
+litert l ˈ I t ˈ ɑ ɹ t ˈ i
+tflite t ˈ i ˈ ɛ f l ˈ I t
+ncnn ˈ ɛ n s ˈ i ˈ ɛ n ˈ ɛ n
+mnn ˈ ɛ m ˈ ɛ n ˈ ɛ n
+tnn t ˈ i ˈ ɛ n ˈ ɛ n
+executorch ɪ ɡ z ˈ ɛ k j u t ˈ ɔ ɹ ʧ
+deepspeed d ˈ i p s p ˈ i d
+unsloth ʌ n s l ˈ ɔ θ
+axolotl ˈ æ k s ə l ɑ ɾ ᵊ l
+peft p ˈ ɛ f t
+fsdp ˈ ɛ f ˈ ɛ s d ˈ i p ˈ i
+verl v ˈ ɜ ɹ l
+trl t ˈ i ˈ ɑ ɹ ˈ ɛ l
+gradle ɡ ɹ ˈ A d ᵊ l
+cmake s ˈ i m ˈ A k
+bazel b ˈ A z ᵊ l
+xcode ˈ ɛ k s k ˈ O d
+cocoapods k ˈ O k O p ɑ d z
+fastlane f ˈ æ s t l A n
+vite v ˈ i t
+vitest v ˈ i t ɛ s t
+webpack w ˈ ɛ b p æ k
+esbuild ˈ i ˈ ɛ s b ˈ ɪ l d
+rollup ɹ ˈ O l ʌ p
+rolldown ɹ ˈ O l d W n
+turbopack t ˈ ɜ ɹ b O p æ k
+rspack ˈ ɑ ɹ ˈ ɛ s p æ k
+rsbuild ˈ ɑ ɹ ˈ ɛ s b ˈ ɪ l d
+turborepo t ˈ ɜ ɹ b O ɹ i p O
+monorepo m ˈ ɑ n O ɹ i p O
+polyrepo p ˈ ɑ l i ɹ i p O
+eslint ˈ i ˈ ɛ s l ˈ ɪ n t
+oxlint ˈ ɑ k s l ˈ ɪ n t
+oxc ˈ O ˈ ɛ k s s ˈ i
+swc ˈ ɛ s d ˈ ʌ b ᵊ l j u s ˈ i
+pnpm p ˈ i ˈ ɛ n p ˈ i ˈ ɛ m
+npm ˈ ɛ n p ˈ i ˈ ɛ m
+npx ˈ ɛ n p ˈ i ˈ ɛ k s
+nvm ˈ ɛ n v ˈ i ˈ ɛ m
+fnm ˈ ɛ f ˈ ɛ n ˈ ɛ m
+bun b ˈ ʌ n
+deno d ˈ i n O
+shadcn ʃ ˈ æ d s ˈ i ˈ ɛ n
+tanstack t ˈ æ n s t æ k
+trpc t ˈ i ˈ ɑ ɹ p ˈ i s ˈ i
+zod z ˈ ɑ d
+valibot v ˈ æ l ɪ b ɑ t
+kysely k ˈ i s ə l i
+typeorm t ˈ I p ˈ O ˈ ɑ ɹ ˈ ɛ m
+fastify f ˈ æ s t ɪ f I
+hono h ˈ O n O
+elysia ɪ l ˈ ɪ ʒ ə
+nestjs n ˈ ɛ s t ʤ ˈ A ˈ ɛ s
+fastapi f ˈ æ s t ˈ A p ˈ i ˈ I
+uvicorn j ˈ u v ɪ k ɔ ɹ n
+gunicorn ʤ ˈ i j ˈ u n ɪ k ɔ ɹ n
+pydantic p I d ˈ æ n t ɪ k
+sqlalchemy s ˈ i k w ə l ˈ æ l k ə m i
+pytest p ˈ I t ɛ s t
+mypy m ˈ I p ˈ I
+pyright p ˈ I ɹ I t
+ruff ɹ ˈ ʌ f
+uv j ˈ u v ˈ i
+pip p ˈ ɪ p
+conda k ˈ ɑ n d ə
+colab k ˈ O l æ b
+kaggle k ˈ æ ɡ ᵊ l
+jupyter ʤ ˈ u p ɪ ɾ ə ɹ
+rustup ɹ ˈ ʌ s t ʌ p
+tokio t ˈ O k i O
+axum ˈ æ k s ə m
+actix ˈ æ k t ɪ k s
+serde s ˈ ɜ ɹ d i
+tauri t ˈ W ɹ i
+swiftui s w ˈ ɪ f t j ˈ u ˈ I
+uikit j ˈ u ˈ I k ˈ ɪ t
+arkts ˈ ɑ ɹ k t ˈ i ˈ ɛ s
+arkui ˈ ɑ ɹ k j ˈ u ˈ I
+uniapp j ˈ u n i ˈ æ p
+taro t ˈ ɑ ɹ O
+eas ˈ i ˈ A ˈ ɛ s
+devclient d ˈ ɛ v k l ˈ I ə n t
+codepush k ˈ O d p ˈ ʊ ʃ
+reanimated ɹ i ˈ æ n ɪ m A ɾ ᵻ d
+skia s k ˈ i ə
+lottie l ˈ ɑ ɾ i
+turbomodule t ˈ ɜ ɹ b O m ˈ ɑ ʤ u l
+codegen k ˈ O d ʤ ɛ n
+deepseek d ˈ i p s i k
+openai ˈ O p ᵊ n ˈ A ˌ I
+chatgpt ʧ ˈ æ t ʤ ˈ i p ˈ i t ˈ i
+anthropic æ n θ ɹ ˈ ɑ p ɪ k
+mistral m ˈ ɪ s t ɹ ə l
+mixtral m ˈ ɪ k s t ɹ ə l
+cohere k O h ˈ ɪ ɹ
+perplexity p ə ɹ p l ˈ ɛ k s ɪ ɾ i
+huggingface h ˈ ʌ ɡ ɪ ŋ f ˈ A s
+gemma ʤ ˈ ɛ m ə
+qwen k w ˈ ɛ n
+kimi k ˈ i m i
+doubao d ˈ O b W
+hunyuan h ˈ ʌ n j u ˈ ɑ n
+ernie ˈ ɜ ɹ n i
+glm ʤ ˈ i ˈ ɛ l ˈ ɛ m
+zhipu ʒ ˈ i p u
+baichuan b ˈ I ʧ w ɑ n
+minimax m ˈ ɪ n i m æ k s
+moonshot m ˈ u n ʃ ɑ t
+stepfun s t ˈ ɛ p f ˈ ʌ n
+seedance s ˈ i d æ n s
+veo v ˈ i O
+sora s ˈ ɔ ɹ ə
+midjourney m ˈ ɪ d ʤ ˈ ɜ ɹ n i
+sdxl ˈ ɛ s d ˈ i ˈ ɛ k s ˈ ɛ l
+comfyui k ˈ ʌ m f i j ˈ u ˈ I
+webui w ˈ ɛ b j ˈ u ˈ I
+controlnet k ə n t ɹ ˈ O l n ɛ t
+feishu f ˈ A ʃ u
+lark l ˈ ɑ ɹ k
+wechat w ˈ i ʧ æ t
+xiaomi ʃ ˈ W m i
+huawei h w ˈ ɑ w A
+bytedance b ˈ I t d æ n s
+bilibili b ˈ ɪ l i b ˈ ɪ l i
+xiaohongshu ʃ ˈ W h ɔ ŋ ʃ ˈ u
+zhihu ʒ ˈ i h u
+alipay ˈ æ l i p A
+taobao t ˈ W b W
+meituan m ˈ A t w ɑ n
+aliyun ˈ æ l i j u n
+kubernetes k ˈ u b ə ɹ n ɛ ɾ i z
+devops d ˈ ɛ v ɑ p s
+mlops ˈ ɛ m ˈ ɛ l ɑ p s
+frontend f ɹ ˈ ʌ n t ɛ n d
+backend b ˈ æ k ɛ n d
+fullstack f ˈ ʊ l s t æ k
+ffmpeg ˈ ɛ f ˈ ɛ f ˈ ɛ m p ɛ ɡ
+exoplayer ˈ ɛ k s O p l A ə ɹ
+media3 m ˈ i d i ə θ ɹ ˈ i
+sherpa ʃ ˈ ɜ ɹ p ə
+kokoro k ˈ O k ə ɹ O
+matcha m ˈ ɑ ʧ ə
+misaki m ɪ s ˈ ɑ k i
+vits v ˈ ɪ t s
+melo m ˈ ɛ l O
+melotts m ˈ ɛ l O t ˈ i t ˈ i ˈ ɛ s
+cosyvoice k ˈ O z i v ˈ Y s
+chattts ʧ ˈ æ t t ˈ i t ˈ i ˈ ɛ s
+fishspeech f ˈ ɪ ʃ s p ˈ i ʧ
+xtts ˈ ɛ k s t ˈ i t ˈ i ˈ ɛ s
+silero s ɪ l ˈ ɛ ɹ O
+funasr f ˈ ʌ n ˈ A ˈ ɛ s ˈ ɑ ɹ
+paraformer p ˈ æ ɹ ə f ˈ ɔ ɹ m ə ɹ
+sensevoice s ˈ ɛ n s v ˈ Y s
+wetext w ˈ i t ˈ ɛ k s t
+openfst ˈ O p ᵊ n ˈ ɛ f ˈ ɛ s t ˈ i
+pynini p ɪ n ˈ i n i
+jieba ʤ ˈ i b ə
+mecab m ˈ ɛ k æ b
+spacy s p ˈ A s i
+nltk ˈ ɛ n ˈ ɛ l t ˈ i k ˈ A
+tiktoken t ˈ ɪ k t ˈ O k ᵊ n
+sentencepiece s ˈ ɛ n t ə n s p ˈ i s
+bpe b ˈ i p ˈ i ˈ i
+phonemize f ˈ O n ɪ m I z
+phonemizer f ˈ O n ɪ m I z ə ɹ
+muxer m ˈ ʌ k s ə ɹ
+demuxer d i m ˈ ʌ k s ə ɹ
+ratex ɹ ˈ A t ɛ k s
+katex k ˈ A t ɛ k s
+latex l ˈ A t ɛ k s
+espeak ˈ i s p i k
+proguard p ɹ ˈ O ɡ ɑ ɹ d
+logcat l ˈ ɔ ɡ k æ t
+scrcpy s k ɹ ˈ i n k ˈ ɑ p i
+magisk m ˈ æ ʤ ɪ s k
+webview w ˈ ɛ b v j u
+webdav w ˈ ɛ b d æ v
+webgpu w ˈ ɛ b ʤ ˈ i p ˈ i j ˈ u
+webgl w ˈ ɛ b ʤ ˈ i ˈ ɛ l
+webrtc w ˈ ɛ b ˈ ɑ ɹ t ˈ i s ˈ i
+websocket w ˈ ɛ b s ˈ ɑ k ɪ t
+webauthn w ˈ ɛ b ˈ ɔ θ ˈ ɛ n
+localhost l ˈ O k ᵊ l h O s t
+oauth ˈ O ˈ ɔ θ
+graphql ɡ ɹ ˈ æ f k j ˈ u ˈ ɛ l
+regex ɹ ˈ ɛ ʤ ɛ k s
+regexp ɹ ˈ ɛ ʤ ˈ ɛ k s p
+protobuf p ɹ ˈ O ɾ O b ʌ f
+grpc ʤ ˈ i ˈ ɑ ɹ p ˈ i s ˈ i
+wasm w ˈ ɑ z ə m
+wasi w ˈ ɑ z i
+tailwindcss t ˈ A l w ɪ n d s ˈ i ˈ ɛ s ˈ ɛ s
+zustand z ˈ u s t æ n d
+redux ɹ ˈ i d ʌ k s
+vercel v ə ɹ s ˈ ɛ l
+netlify n ˈ ɛ t l ɪ f I
+supabase s ˈ u p ə b A s
+cloudflare k l ˈ W d f l ɛ ɹ
+datadog d ˈ A ɾ ə d ɔ ɡ
+grafana ɡ ɹ ə f ˈ ɑ n ə
+kibana k ɪ b ˈ ɑ n ə
+traefik t ɹ ˈ A f ɪ k
+haproxy ˈ A ʧ ˈ A p ɹ ˈ ɑ k s i
+terraform t ˈ ɛ ɹ ə f ɔ ɹ m
+pulumi p ə l ˈ u m i
+argocd ˈ ɑ ɹ ɡ O s ˈ i d ˈ i
+circleci s ˈ ɜ ɹ k ᵊ l s ˈ i ˈ I
+icloud ˈ I k l ˈ W d
+onedrive w ˈ ʌ n d ɹ ˈ I v
+gdrive ʤ ˈ i d ɹ ˈ I v
+gdocs ʤ ˈ i d ˈ ɑ k s
+gsheets ʤ ˈ i ʃ ˈ i t s
+gmail ʤ ˈ i m ˈ A l
+gcal ʤ ˈ i k ˈ æ l
+figma f ˈ ɪ ɡ m ə
+notion n ˈ O ʃ ə n
+obsidian ə b s ˈ ɪ d i ə n
+vscode v ˈ i ˈ ɛ s k ˈ O d
+neovim n ˈ i O v ˈ ɪ m
+jetbrains ʤ ˈ ɛ t b ɹ A n z
+intellij ɪ n t ˈ ɛ l ɪ ʤ A
+pycharm p ˈ I ʧ ɑ ɹ m
+webstorm w ˈ ɛ b s t ɔ ɹ m
+goland ɡ ˈ O l æ n d
+clion s ˈ i l ˈ I ə n
+datagrip d ˈ A ɾ ə ɡ ɹ ɪ p
+copilot k ˈ O p I l ə t
+codex k ˈ O d ɛ k s
+cline k l ˈ I n
+aider ˈ A d ə ɹ
+openhands ˈ O p ᵊ n h ˈ æ n d z
+windsurf w ˈ ɪ n d s ɜ ɹ f
+antigravity ˈ æ n t i ɡ ɹ æ v ɪ ɾ i
+langgraph l ˈ æ ŋ ɡ ɹ æ f
+langchain l ˈ æ ŋ ʧ A n
+llamaindex l ˈ ɑ m ə ˈ ɪ n d ɛ k s
+autogen ˈ ɔ ɾ O ʤ ɛ n
+crewai k ɹ ˈ u ˈ A ˌ I
+dify d ˈ ɪ f I
+coze k ˈ O z
+zapier z ˈ A p i ə ɹ
+whisper w ˈ ɪ s p ə ɹ
+saas s ˈ æ s
+paas p ˈ æ s
+iaas ˈ I ˈ æ s
+wifi w ˈ I f I
+simd s ˈ ɪ m d
+avx ˈ A v ˈ i ˈ ɛ k s
+cuda k ˈ u d ə
+nvenc ˈ ɛ n v ˈ ɛ ŋ k
+llvm ˈ ɛ l ˈ ɛ l v ˈ i ˈ ɛ m
+vulkan v ˈ ʌ l k ə n
+opengl ˈ O p ᵊ n ʤ ˈ i ˈ ɛ l
+directx d ə ɹ ˈ ɛ k t ˈ ɛ k s
+yaml j ˈ æ m ᵊ l
+yml j ˈ æ m ᵊ l
+toml t ˈ ɑ m ᵊ l
+ini ˈ ɪ n i
+nginx ˈ ɛ n ʤ ɪ n ˈ ɛ k s
+linux l ˈ ɪ n ə k s
+ubuntu u b ˈ ʊ n t u
+debian d ˈ ɛ b i ə n
+homebrew h ˈ O m b ɹ u
+zsh z ˈ i ʃ ˈ ɛ l
+bash b ˈ æ ʃ
+tmux t ˈ i m ˈ ʌ k s
+rsync ˈ ɑ ɹ s ˈ ɪ ŋ k
+curl k ˈ ɜ ɹ l
+wget d ˈ ʌ b ᵊ l j u ɡ ˈ ɛ t
+jq ʤ ˈ A k j ˈ u
+fzf ˈ ɛ f z ˈ i ˈ ɛ f
+wireguard w ˈ I ə ɹ ɡ ɑ ɹ d
+tailscale t ˈ A l s k A l
+mihomo m ɪ h ˈ O m O
+singbox s ˈ ɪ ŋ b ˈ ɑ k s
+shadowsocks ʃ ˈ æ d O s ˈ ɑ k s
+config k ə n f ˈ ɪ ɡ
+cfg k ə n f ˈ ɪ ɡ
+multi m ˈ ʌ l t i
+lang l ˈ æ ŋ
+dev d ˈ ɛ v
+dir d ˈ ɜ ɹ
+tmp t ˈ ɛ m p
+src s ˈ ɔ ɹ s
+pkg p ˈ æ k ɪ ʤ
+lib l ˈ ɪ b
+bin b ˈ ɪ n
+opt ˈ ɑ p t
+var v ˈ ɑ ɹ
+etc ˈ ɛ t s ˈ ɛ ɾ ə ɹ ə
+usr j ˈ u z ə ɹ
+env ˈ ɛ n v
+idx ˈ ɪ n d ɛ k s
+ctx k ˈ ɑ n t ɛ k s t
+mgr m ˈ æ n ɪ ʤ ə ɹ
+impl ˈ ɪ m p ᵊ l
+util j ˈ u t ɪ l
+utils j ˈ u t ɪ l z
+spec s p ˈ ɛ k
+demo d ˈ ɛ m O
+repo ɹ ˈ i p O
+proj p ɹ ˈ ɑ ʤ ɛ k t
+docs d ˈ ɑ k s
+readme ɹ ˈ i d m ˈ i
+async ə s ˈ ɪ ŋ k
+await ə w ˈ A t
+boolean b ˈ u l i ə n
+nullable n ˈ ʌ l ə b ᵊ l
+readonly ɹ ˈ i d ˈ O n l i
+worktree w ˈ ɜ ɹ k t ɹ i
+codebase k ˈ O d b A s
+subagent s ˈ ʌ b ˈ A ʤ ə n t
+workflow w ˈ ɜ ɹ k f l O
+backlink b ˈ æ k l ɪ ŋ k
+frontmatter f ɹ ˈ ʌ n t m æ ɾ ə ɹ
+markdown m ˈ ɑ ɹ k d W n
+roadmap ɹ ˈ O d m æ p
+changelog ʧ ˈ A n ʤ l ɔ ɡ
+hotfix h ˈ ɑ t f ɪ k s
+bugfix b ˈ ʌ ɡ f ɪ k s
+typecheck t ˈ I p ʧ ɛ k
+autolink ˈ ɔ ɾ O l ɪ ŋ k
+autolinking ˈ ɔ ɾ O l ɪ ŋ k ɪ ŋ
+prebuild p ɹ ˈ i b ɪ l d
+postinstall p ˈ O s t ɪ n s t ɔ l
+minsdk m ˈ ɪ n ˈ ɛ s d ˈ i k ˈ A
+targetsdk t ˈ ɑ ɹ ɡ ɪ t ˈ ɛ s d ˈ i k ˈ A
+compilesdk k ə m p ˈ I l ˈ ɛ s d ˈ i k ˈ A
+buildtools b ˈ ɪ l d t u l z
+dockerfile d ˈ ɑ k ə ɹ f I l
+makefile m ˈ A k f I l
+semver s ˈ ɛ m v ɜ ɹ
+rebase ɹ i b ˈ A s
+cherrypick ʧ ˈ ɛ ɹ i p ˈ ɪ k
+reflog ɹ ˈ ɛ f l ɔ ɡ
+syscall s ˈ ɪ s k ɔ l
+ioctl ˈ I ˈ O k ə n t ɹ ˈ O l
+epoll ˈ i p ˈ O l
+kqueue k ˈ A k j ˈ u
+iouring ˈ I ˈ O j ˈ u ɹ ˈ ɪ ŋ
+mmap ˈ ɛ m m ˈ æ p
+futex f j ˈ u t ɛ k s
+mutex m j ˈ u t ɛ k s
+rwlock ˈ ɑ ɹ d ˈ ʌ b ᵊ l j u l ˈ ɑ k
+spinlock s p ˈ ɪ n l ɑ k
+mvcc ˈ ɛ m v ˈ i s ˈ i s ˈ i
+crdt s ˈ i ˈ ɑ ɹ d ˈ i t ˈ i
+btree b ˈ i t ɹ ˈ i
+rerank ɹ i ɹ ˈ æ ŋ k
+reranker ɹ i ɹ ˈ æ ŋ k ə ɹ
+kvcache k ˈ A v ˈ i k ˈ æ ʃ
+flashattention f l ˈ æ ʃ ə t ˈ ɛ n ʃ ə n
+pagedattention p ˈ A ʤ d ə t ˈ ɛ n ʃ ə n
+humaneval h j ˈ u m ə n ɪ v ˈ æ l
+swebench s w ˈ i b ˈ ɛ n ʧ
+ifeval ˈ I ˈ ɛ f ɪ v ˈ æ l
+mtbench ˈ ɛ m t ˈ i b ˈ ɛ n ʧ
+gpqa ʤ ˈ i p ˈ i k j ˈ u ˈ A
+mmlu ˈ ɛ m ˈ ɛ m ˈ ɛ l j ˈ u
+md ˈ ɛ m d ˈ i
+txt t ˈ i ˈ ɛ k s t ˈ i
+tsx t ˈ i ˈ ɛ s ˈ ɛ k s
+jsx ʤ ˈ A ˈ ɛ s ˈ ɛ k s
+kt k ˈ A t ˈ i
+kts k ˈ A t ˈ i ˈ ɛ s
+py p ˈ I
+rs ˈ ɑ ɹ ˈ ɛ s
+cpp s ˈ i p ˈ i p ˈ i
+hpp ˈ A ʧ p ˈ i p ˈ i
+sh ˈ ɛ s ˈ A ʧ
+png p ˈ i ˈ ɛ n ʤ ˈ i
+jpg ʤ ˈ A p ˈ ɛ ɡ
+jpeg ʤ ˈ A p ˈ ɛ ɡ
+svg ˈ ɛ s v ˈ i ʤ ˈ i
+gif ɡ ˈ ɪ f
+webp w ˈ ɛ b p ˈ i
+avif ˈ A v ˈ ɪ f
+mp4 ˈ ɛ m p ˈ i f ˈ ɔ ɹ
+mkv ˈ ɛ m k ˈ A v ˈ i
+mov m ˈ u v
+avi ˈ A v ˈ i ˈ I
+gz ʤ ˈ i z ˈ i
+dmg d ˈ i ˈ ɛ m ʤ ˈ i
+exe ˈ ɛ k s ˈ i
+jar ʤ ˈ ɑ ɹ
+dll d ˈ i ˈ ɛ l ˈ ɛ l
+dylib d ˈ I l ˈ ɪ b
+adb ˈ A d ˈ i b ˈ i
+apk ˈ A p ˈ i k ˈ A
+aab ˈ A ˈ A b ˈ i
+aar ˈ A ˈ A ˈ ɑ ɹ
+sdk ˈ ɛ s d ˈ i k ˈ A
+ndk ˈ ɛ n d ˈ i k ˈ A
+jdk ʤ ˈ A d ˈ i k ˈ A
+jre ʤ ˈ A ˈ ɑ ɹ ˈ i
+jvm ʤ ˈ A v ˈ i ˈ ɛ m
+jni ʤ ˈ A ˈ ɛ n ˈ I
+jsi ʤ ˈ A ˈ ɛ s ˈ I
+saf ˈ ɛ s ˈ A ˈ ɛ f
+api ˈ A p ˈ i ˈ I
+spi ˈ ɛ s p ˈ i ˈ I
+abi ˈ A b ˈ i ˈ I
+tts t ˈ i t ˈ i ˈ ɛ s
+asr ˈ A ˈ ɛ s ˈ ɑ ɹ
+vad v ˈ i ˈ A d ˈ i
+llm ˈ ɛ l ˈ ɛ l ˈ ɛ m
+vlm v ˈ i ˈ ɛ l ˈ ɛ m
+mllm ˈ ɛ m ˈ ɛ l ˈ ɛ l ˈ ɛ m
+mcp ˈ ɛ m s ˈ i p ˈ i
+rag ɹ ˈ æ ɡ
+oov ˈ O ˈ O v ˈ i
+cpu s ˈ i p ˈ i j ˈ u
+gpu ʤ ˈ i p ˈ i j ˈ u
+npu ˈ ɛ n p ˈ i j ˈ u
+tpu t ˈ i p ˈ i j ˈ u
+lru ˈ ɛ l ˈ ɑ ɹ j ˈ u
+lfu ˈ ɛ l ˈ ɛ f j ˈ u
+fifo f ˈ I f O
+lifo l ˈ I f O
+wal w ˈ ɔ l
+rtf ˈ ɑ ɹ t ˈ i ˈ ɛ f
+pss p ˈ i ˈ ɛ s ˈ ɛ s
+uss j ˈ u ˈ ɛ s ˈ ɛ s
+vss v ˈ i ˈ ɛ s ˈ ɛ s
+oom ˈ O ˈ O ˈ ɛ m
+anr ˈ A ˈ ɛ n ˈ ɑ ɹ
+fgs ˈ ɛ f ʤ ˈ i ˈ ɛ s
+gc ʤ ˈ i s ˈ i
+jit ʤ ˈ ɪ t
+aot ˈ A ˈ O t ˈ i
+sbom ˈ ɛ s b ˈ i ˈ O ˈ ɛ m
+cve s ˈ i v ˈ i ˈ i
+owasp ˈ O w ˈ ɑ s p
+gdpr ʤ ˈ i d ˈ i p ˈ i ˈ ɑ ɹ
+gpl ʤ ˈ i p ˈ i ˈ ɛ l
+lgpl ˈ ɛ l ʤ ˈ i p ˈ i ˈ ɛ l
+mit ˈ ɛ m ˈ I t ˈ i
+ofl ˈ O ˈ ɛ f ˈ ɛ l
+ime ˈ I ˈ ɛ m ˈ i
+ui j ˈ u ˈ I
+ux j ˈ u ˈ ɛ k s
+url j ˈ u ˈ ɑ ɹ ˈ ɛ l
+uri j ˈ u ˈ ɑ ɹ ˈ I
+http ˈ A ʧ t ˈ i t ˈ i p ˈ i
+https ˈ A ʧ t ˈ i t ˈ i p ˈ i ˈ ɛ s
+html ˈ A ʧ t ˈ i ˈ ɛ m ˈ ɛ l
+css s ˈ i ˈ ɛ s ˈ ɛ s
+xml ˈ ɛ k s ˈ ɛ m ˈ ɛ l
+pdf p ˈ i d ˈ i ˈ ɛ f
+csv s ˈ i ˈ ɛ s v ˈ i
+tsv t ˈ i ˈ ɛ s v ˈ i
+wav w ˈ A v
+mp3 ˈ ɛ m p ˈ i θ ɹ ˈ i
+m4a ˈ ɛ m f ˈ ɔ ɹ ˈ A
+aac ˈ A ˈ A s ˈ i
+ogg ˈ ɔ ɡ
+flac f l ˈ æ k
+alac ˈ A l ˈ æ k
+pcm p ˈ i s ˈ i ˈ ɛ m
+hevc ˈ A ʧ ˈ i v ˈ i s ˈ i
+hls ˈ A ʧ ˈ ɛ l ˈ ɛ s
+rtmp ˈ ɑ ɹ t ˈ i ˈ ɛ m p ˈ i
+utf j ˈ u t ˈ i ˈ ɛ f
+uuid j ˈ u j ˈ u ˈ I d ˈ i
+sha ʃ ˈ ɑ
+md5 ˈ ɛ m d ˈ i f ˈ I v
+hmac ˈ A ʧ m ˈ æ k
+aes ˈ A ˈ i ˈ ɛ s
+rsa ˈ ɑ ɹ ˈ ɛ s ˈ A
+ecdsa ˈ i s ˈ i d ˈ i ˈ ɛ s ˈ A
+bcrypt b ˈ i k ɹ ˈ ɪ p t
+pbkdf2 p ˈ i b ˈ i k ˈ A d ˈ i ˈ ɛ f t ˈ u
+gpt ʤ ˈ i p ˈ i t ˈ i
+fp ˈ ɛ f p ˈ i
+int ˈ ɪ n t
+uint j ˈ u ˈ ɪ n t
+bf b ˈ i ˈ ɛ f
+kv k ˈ A v ˈ i
+db d ˈ i b ˈ i
+ci s ˈ i ˈ I
+cd s ˈ i d ˈ i
+pr p ˈ i ˈ ɑ ɹ
+rn ˈ ɑ ɹ ˈ ɛ n
+ts t ˈ i ˈ ɛ s
+js ʤ ˈ A ˈ ɛ s
+cli s ˈ i ˈ ɛ l ˈ I
+ide ˈ I d ˈ i ˈ i
+gui ɡ ˈ u i
+tui t ˈ i j ˈ u ˈ I
+ast ˈ A ˈ ɛ s t ˈ i
+gfm ʤ ˈ i ˈ ɛ f ˈ ɛ m
+dom d ˈ ɑ m
+tls t ˈ i ˈ ɛ l ˈ ɛ s
+mtls ˈ ɛ m t ˈ i ˈ ɛ l ˈ ɛ s
+ssl ˈ ɛ s ˈ ɛ s ˈ ɛ l
+dns d ˈ i ˈ ɛ n ˈ ɛ s
+vpn v ˈ i p ˈ i ˈ ɛ n
+vpc v ˈ i p ˈ i s ˈ i
+tcp t ˈ i s ˈ i p ˈ i
+udp j ˈ u d ˈ i p ˈ i
+ssh ˈ ɛ s ˈ ɛ s ˈ A ʧ
+scp ˈ ɛ s s ˈ i p ˈ i
+sftp ˈ ɛ s ˈ ɛ f t ˈ i p ˈ i
+usb j ˈ u ˈ ɛ s b ˈ i
+otg ˈ O t ˈ i ʤ ˈ i
+nfc ˈ ɛ n ˈ ɛ f s ˈ i
+okr ˈ O k ˈ A ˈ ɑ ɹ
+kpi k ˈ A p ˈ i ˈ I
+prd p ˈ i ˈ ɑ ɹ d ˈ i
+adr ˈ A d ˈ i ˈ ɑ ɹ
+rfc ˈ ɑ ɹ ˈ ɛ f s ˈ i
+mvp ˈ ɛ m v ˈ i p ˈ i
+poc p ˈ i ˈ O s ˈ i
+qa k j ˈ u ˈ A
+uat j ˈ u ˈ A t ˈ i
+e2e ˈ i t ˈ u ˈ i
+kb k ˈ A b ˈ i
+mb ˈ ɛ m b ˈ i
+gb ʤ ˈ i b ˈ i
+tb t ˈ i b ˈ i
+kbps k ˈ A b ˈ i p ˈ i ˈ ɛ s
+mbps ˈ ɛ m b ˈ i p ˈ i ˈ ɛ s
+gbps ʤ ˈ i b ˈ i p ˈ i ˈ ɛ s
+ms ˈ ɛ m ˈ ɛ s
+hz h ˈ ɜ ɹ t s
+khz k ˈ i l O h ˈ ɜ ɹ t s
+mhz m ˈ ɛ ɡ ə h ˈ ɜ ɹ t s
+ghz ɡ ˈ ɪ ɡ ə h ˈ ɜ ɹ t s
+fps ˈ ɛ f p ˈ i ˈ ɛ s
+dpi d ˈ i p ˈ i ˈ I
+ppi p ˈ i p ˈ i ˈ I
+hdr ˈ A ʧ d ˈ i ˈ ɑ ɹ
+oled ˈ O l ˈ ɛ d
+amoled ˈ æ m O l ˈ ɛ d
+vram v ˈ i ɹ ˈ æ m
+dram d ˈ i ɹ ˈ æ m
+sram ˈ ɛ s ɹ ˈ æ m
+hbm ˈ A ʧ b ˈ i ˈ ɛ m
+lora l ˈ ɔ ɹ ə
+qlora k j ˈ u l ˈ ɔ ɹ ə
+gguf ʤ ˈ i ʤ ˈ i j ˈ u ˈ ɛ f
+ggml ʤ ˈ i ʤ ˈ i ˈ ɛ m ˈ ɛ l
+awq ˈ A d ˈ ʌ b ᵊ l j u k j ˈ u
+gptq ʤ ˈ i p ˈ i t ˈ i k j ˈ u
+moe ˈ ɛ m ˈ O ˈ i
+sft ˈ ɛ s ˈ ɛ f t ˈ i
+rlhf ˈ ɑ ɹ ˈ ɛ l ˈ A ʧ ˈ ɛ f
+dpo d ˈ i p ˈ i ˈ O
+ppo p ˈ i p ˈ i ˈ O
+grpo ʤ ˈ i ˈ ɑ ɹ p ˈ i ˈ O
+ttft t ˈ i t ˈ i ˈ ɛ f t ˈ i
+tpot t ˈ i p ˈ i ˈ O t ˈ i
+qps k j ˈ u p ˈ i ˈ ɛ s
+tps t ˈ i p ˈ i ˈ ɛ s
+rps ˈ ɑ ɹ p ˈ i ˈ ɛ s
+rpm ˈ ɑ ɹ p ˈ i ˈ ɛ m
+tpm t ˈ i p ˈ i ˈ ɛ m
+sla ˈ ɛ s ˈ ɛ l ˈ A
+slo ˈ ɛ s ˈ ɛ l ˈ O
+sli ˈ ɛ s ˈ ɛ l ˈ I
+mttr ˈ ɛ m t ˈ i t ˈ i ˈ ɑ ɹ
+cdn s ˈ i d ˈ i ˈ ɛ n
+jwt ʤ ˈ A d ˈ ʌ b ᵊ l j u t ˈ i
+oidc ˈ O ˈ I d ˈ i s ˈ i
+saml s ˈ æ m ᵊ l
+sso ˈ ɛ s ˈ ɛ s ˈ O
+mfa ˈ ɛ m ˈ ɛ f ˈ A
+totp t ˈ i ˈ O t ˈ i p ˈ i
+cors k ˈ ɔ ɹ s
+csrf s ˈ i ˈ ɛ s ˈ ɑ ɹ ˈ ɛ f
+xss ˈ ɛ k s ˈ ɛ s ˈ ɛ s
+sqli s ˈ i k w ə l ˈ I
+ssrf ˈ ɛ s ˈ ɛ s ˈ ɑ ɹ ˈ ɛ f
+ddos d ˈ i d ˈ ɑ s
+waf w ˈ æ f
+rbac ˈ ɑ ɹ b ˈ æ k
+crud k ɹ ˈ ʌ d
+mvvm ˈ ɛ m v ˈ i v ˈ i ˈ ɛ m
+mvi ˈ ɛ m v ˈ i ˈ I
+aws ˈ A d ˈ ʌ b ᵊ l j u ˈ ɛ s
+gcp ʤ ˈ i s ˈ i p ˈ i
+eks ˈ i k ˈ A ˈ ɛ s
+gke ʤ ˈ i k ˈ A ˈ i
+aks ˈ A k ˈ A ˈ ɛ s
+ecs ˈ i s ˈ i ˈ ɛ s
+oss ˈ O ˈ ɛ s ˈ ɛ s
+rds ˈ ɑ ɹ d ˈ i ˈ ɛ s
+iam ˈ I ˈ A ˈ ɛ m
+kms k ˈ A ˈ ɛ m ˈ ɛ s
+sse ˈ ɛ s ˈ ɛ s ˈ i
+mqtt ˈ ɛ m k j ˈ u t ˈ i t ˈ i
+amqp ˈ A ˈ ɛ m k j ˈ u p ˈ i
+fuse f j ˈ u z
+agp ˈ A ʤ ˈ i p ˈ i
+mql ˈ ɛ m k j ˈ u ˈ ɛ l
+qnn k j ˈ u ˈ ɛ n ˈ ɛ n
+nnapi ˈ ɛ n ˈ ɛ n ˈ A p ˈ i ˈ I
+xnnpack ˈ ɛ k s ˈ ɛ n ˈ ɛ n p ˈ æ k
+fsa ˈ ɛ f ˈ ɛ s ˈ A
+zh z ˈ i ˈ A ʧ
+en ˈ i ˈ ɛ n
+r8 ˈ ɑ ɹ ˈ A t
+fp32 ˈ ɛ f p ˈ i θ ˈ ɜ ɹ ɾ i t ˈ u
+fp16 ˈ ɛ f p ˈ i s ɪ k s t ˈ i n
+bf16 b ˈ i ˈ ɛ f s ɪ k s t ˈ i n
+int8 ˈ ɪ n t ˈ A t
+int4 ˈ ɪ n t f ˈ ɔ ɹ
+arm64 ˈ ɑ ɹ m s ˈ ɪ k s t i f ˈ ɔ ɹ
+v8a v ˈ i ˈ A t ˈ A

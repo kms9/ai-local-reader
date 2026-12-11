@@ -1,0 +1,7 @@
+# Large native Android libraries managed by Git LFS
+*.aar filter=lfs diff=lfs merge=lfs -text
+
+# Line-ending rules for Gradle wrappers & scripts
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf

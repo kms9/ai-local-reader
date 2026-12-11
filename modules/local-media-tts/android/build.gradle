@@ -1,0 +1,39 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.logo.localaimdreader.tts'
+version = '0.1.0'
+
+expoModule {
+  v2 true
+}
+
+android {
+  namespace "app.logo.localaimdreader.tts"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    ndk {
+      abiFilters "arm64-v8a"
+    }
+  }
+}
+
+repositories {
+  maven {
+    url = uri("$projectDir/local-maven")
+  }
+}
+
+dependencies {
+  implementation "com.k2fsa.sherpa:sherpa-onnx:2.0.4"
+  implementation "androidx.core:core-ktx:1.15.0"
+  implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0"
+
+  def media3Version = "1.5.1"
+  implementation "androidx.media3:media3-exoplayer:$media3Version"
+  implementation "androidx.media3:media3-session:$media3Version"
+  implementation "androidx.media3:media3-common:$media3Version"
+}

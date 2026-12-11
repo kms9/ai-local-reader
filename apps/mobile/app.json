@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Local AI MD Reader",
+    "slug": "local-ai-md-reader",
+    "scheme": "localaimdreader",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F6F7F5"
+    },
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "app.logo.localaimdreader",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/monochrome-icon.png",
+        "backgroundColor": "#3E6B5D"
+      }
+    },
+    "plugins": [
+      "expo-sqlite",
+      "../../modules/local-media-tts/plugin/withLocalMediaTts",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 29,
+            "compileSdkVersion": 37,
+            "targetSdkVersion": 35,
+            "buildToolsVersion": "37.0.0",
+            "ndkVersion": "27.1.12297006",
+            "buildArchs": ["arm64-v8a"],
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": false,
+            "extraProguardRules": "-keep class com.k2fsa.sherpa.onnx.** { *; }\n-keep class app.logo.localaimdreader.** { *; }\n-keep class androidx.media3.** { *; }\n-keep class com.swmansion.enriched.markdown.** { *; }\n-keep class com.erweixin.ratex.** { *; }\n-keepclassmembers class * { @com.facebook.react.bridge.ReactMethod <methods>; }\n-dontwarn com.k2fsa.sherpa.onnx.**\n-dontwarn org.slf4j.**"
+          }
+        }
+      ]
+    ]
+  }
+}

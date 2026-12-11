@@ -1,0 +1,21 @@
+{
+  "name": "local-ai-reader",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.33.2",
+  "scripts": {
+    "dev": "pnpm --filter @local-ai-reader/web-preview dev",
+    "build:html": "pnpm --filter @local-ai-reader/web-preview build",
+    "test": "vitest run",
+    "typecheck": "pnpm -r typecheck",
+    "mobile:prebuild": "pnpm --filter @local-ai-reader/mobile prebuild:android",
+    "mobile:sync": "pnpm --filter @local-ai-reader/mobile prebuild:android:sync",
+    "mobile:debug": "pnpm --filter @local-ai-reader/mobile android:debug",
+    "mobile:release": "pnpm --filter @local-ai-reader/mobile android:release",
+    "mobile:audit": "pnpm --filter @local-ai-reader/mobile android:audit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}

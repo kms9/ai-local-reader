@@ -1,0 +1,39 @@
+{
+  "name": "@local-ai-reader/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "prebuild:android": "node ../../scripts/android-workflow.mjs prebuild --clean",
+    "prebuild:android:sync": "node ../../scripts/android-workflow.mjs prebuild",
+    "android:ensure-sdk": "node ../../scripts/android-workflow.mjs ensure-sdk",
+    "android:debug": "node ../../scripts/android-workflow.mjs build debug",
+    "android:release": "node ../../scripts/android-workflow.mjs build release",
+    "android:audit": "python3 ../../scripts/audit-apk-v01-v02.py android/app/build/outputs/apk/release/app-release.apk",
+    "typecheck": "tsc --noEmit"
+  },
+  "enriched-markdown": {
+    "enableCodeHighlight": false,
+    "enableMath": true
+  },
+  "dependencies": {
+    "@local-ai-reader/app-host": "workspace:*",
+    "@local-ai-reader/domain": "workspace:*",
+    "expo": "58.1.2",
+    "expo-build-properties": "~58.0.12",
+    "expo-constants": "~58.0.16",
+    "expo-sqlite": "~58.0.18",
+    "expo-status-bar": "~58.0.6",
+    "local-media-tts": "workspace:*",
+    "local-saf-fs": "workspace:*",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-enriched-markdown": "1.2.0",
+    "react-native-safe-area-context": "~5.11.1"
+  },
+  "devDependencies": {
+    "@types/react": "~19.2.0",
+    "typescript": "^5.8.3"
+  }
+}

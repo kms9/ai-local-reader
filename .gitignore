@@ -1,0 +1,55 @@
+# Dependencies & pnpm
+node_modules/
+.pnpm-store/
+.pnp.*
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# JS / TS / Vite / Expo / Vitest build & caches
+dist/
+coverage/
+.expo/
+.expo-shared/
+.vite/
+.turbo/
+*.tsbuildinfo
+*.jsbundle
+
+# Android / Gradle / Kotlin / NDK (apps/mobile, modules/*, spikes/*)
+build/
+.gradle/
+.kotlin/
+.cxx/
+local.properties
+captures/
+*.apk
+*.aab
+*.ap_
+*.hprof
+gradle/gradle-daemon-jvm.properties
+apps/mobile/android/app/src/main/java/inline/
+
+# Signing keys & keystores (keep standard Expo debug keystore)
+*.jks
+*.keystore
+!apps/mobile/android/app/debug.keystore
+
+# IDE, editors & OS
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.78"
+        android:scaleY="0.78">
+        <!-- Rounded Document Outline with Open Top-Right Corner -->
+        <path
+            android:pathData="M272,120 L180,120 A34,34 0 0,0 146,154 L146,358 A34,34 0 0,0 180,392 L332,392 A34,34 0 0,0 366,358 L366,212"
+            android:strokeColor="#FFF6F8F6"
+            android:strokeWidth="22"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- AI 4-Point Sparkle replacing traditional dog-ear corner -->
+        <path
+            android:pathData="M346,106 Q350,138 382,142 Q350,146 346,178 Q342,146 310,142 Q342,138 346,106 Z"
+            android:strokeColor="#FFDCECE6"
+            android:strokeWidth="15.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- Centered Classic Rounded Play Triangle -->
+        <path
+            android:pathData="M236,184 L288,215 Q299,221 288,228 L236,259 Q225,265 225,252 L225,191 Q225,178 236,184 Z"
+            android:strokeColor="#FFF6F8F6"
+            android:strokeWidth="17.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <!-- 5 Balanced Audio Equalizer Bars -->
+        <path
+            android:pathData="M192,319 L192,337 M224,308 L224,348 M256,298 L256,358 M288,310 L288,346 M320,320 L320,336"
+            android:strokeColor="#FFF6F8F6"
+            android:strokeWidth="17.5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

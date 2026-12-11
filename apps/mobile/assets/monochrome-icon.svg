@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <!-- Single-color monochrome icon for Android 13+ themed icons -->
+  <g transform="translate(256 256) scale(0.78) translate(-256 -256)" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path
+      d="M 272 120 L 180 120 A 34 34 0 0 0 146 154 L 146 358 A 34 34 0 0 0 180 392 L 332 392 A 34 34 0 0 0 366 358 L 366 212"
+      stroke-width="22"
+    />
+    <path
+      d="M 346 106 Q 350 138 382 142 Q 350 146 346 178 Q 342 146 310 142 Q 342 138 346 106 Z"
+      stroke-width="15.5"
+    />
+    <path
+      d="M 236 184 L 288 215 Q 299 221 288 228 L 236 259 Q 225 265 225 252 L 225 191 Q 225 178 236 184 Z"
+      stroke-width="17.5"
+    />
+    <line x1="192" y1="319" x2="192" y2="337" stroke-width="17.5" />
+    <line x1="224" y1="308" x2="224" y2="348" stroke-width="17.5" />
+    <line x1="256" y1="298" x2="256" y2="358" stroke-width="17.5" />
+    <line x1="288" y1="310" x2="288" y2="346" stroke-width="17.5" />
+    <line x1="320" y1="320" x2="320" y2="336" stroke-width="17.5" />
+  </g>
+</svg>
