@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   Keyboard,
   PanResponder,
@@ -27,6 +28,13 @@ import { MiniPlayer } from "../components/MiniPlayer";
 import { ConflictModal, TocSheet, TypographySheet } from "../components/Modals";
 import { extractEnglishTokens, WordFixSheet } from "../components/WordFixSheet";
 import type { MobileReaderItem, SaveDocumentResult } from "../types";
+
+const WINDOW_BEFORE = 12;
+const WINDOW_AFTER = 36;
+const EXPAND_STEP_UP = 24;
+const EXPAND_STEP_DOWN = 36;
+const TOP_TRIGGER_LOCAL_IDX = 5;
+const BOTTOM_TRIGGER_REMAINING = 8;
 
 interface DocumentWorkspaceScreenProps {
   item: MobileReaderItem;
@@ -63,12 +71,13 @@ interface DocumentWorkspaceScreenProps {
 }
 
 /**
- * Immersive Document Workspace:
- * - Pure Reading by default (WeChat-Read style chrome-less canvas; silent scroll breakpoint;
- *   swipe up from bottom footer or edge-swipe back to reveal menu).
- * - Tap any paragraph (or menu "听读") to start live voice-text sync highlighting + inline
- *   pronunciation fix, paired with the exact same compact MiniPlayer (with close "×") used on 资料.
- * - Dedicated full-height IME-safe plain-text editor when entering Edit mode.
+ * Immersive Document Workspace (Scheme B: Windowed Slice + Zero-Flash Silent Fade-in):
+ * - Holds full SpeechDocument in memory while mounting only a tight window around the reading/listening
+ *   progress ([anchor - 12, anchor + 36]) so opening or TOC-jumping never causes dizzying rapid scrolling.
+ * - Positions silently while opacity=0, then gently fades in (110ms) directly at the target paragraph.
+ * - Dynamically expands window upward (with RN 0.88 maintainVisibleContentPosition) and downward on scroll.
+ * - Pure Reading by default; swipe up from bottom footer or edge-swipe Back to reveal menu;
+ *   tapping any paragraph starts live voice-text sync + unified MiniPlayer (with close "×").
  */
 export function DocumentWorkspaceScreen({
   item,
@@ -111,6 +120,7 @@ export function DocumentWorkspaceScreen({
   const [tocOpen, setTocOpen] = useState(false);
   const [typoOpen, setTypoOpen] = useState(false);
   const [wordFixSentence, setWordFixSentence] = useState<string | null>(null);
+  const [showDelayedSpinner, setShowDelayedSpinner] = useState(false);
 
   const [autoFollow, setAutoFollow] = useState(true);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -121,12 +131,75 @@ export function DocumentWorkspaceScreen({
   const [editorInitKey, setEditorInitKey] = useState(0);
   const [viewportSegIdx, setViewportSegIdx] = useState<number>(0);
 
+  const isThisDocPlaying =
+    playback.activeItemId === item.id && playback.activeItemKind === "markdown";
+  const hasAnyActivePlayback = Boolean(
+    playback.activeItemId || playback.isPlaying || playback.isBuffering || playback.activeTitle
+  );
+
+  // Silent breakpoint calculation (NEVER rendered as a flashing badge during quiet reading)
+  const readIdx = item.lastReadSegmentIndex ?? 0;
+  const listenIdx = item.lastSegmentIndex ?? 0;
+  // lastReadSegmentIndex is kept in sync by both reading scrolls and live listening;
+  // fall back to listenIdx only for legacy rows that never recorded a read position yet.
+  const savedBreakpointIdx =
+    readIdx > 0 || item.lastMode === "read"
+      ? readIdx
+      : listenIdx;
+
+  const totalSegs = speechDoc?.segments.length ?? 0;
+  const initialTargetRef = useRef<number>(
+    isThisDocPlaying ? playback.currentSegmentIndex : savedBreakpointIdx
+  );
+
+  // Windowed slice state: [start, end) into speechDoc.segments
+  const [windowRange, setWindowRange] = useState<{ start: number; end: number }>(() => {
+    const anchor = initialTargetRef.current;
+    const start = Math.max(0, anchor - WINDOW_BEFORE);
+    const end = totalSegs > 0 ? Math.min(totalSegs, anchor + WINDOW_AFTER) : anchor + WINDOW_AFTER;
+    return { start, end };
+  });
+  const [windowEpoch, setWindowEpoch] = useState(0);
+
   const listRef = useRef<FlatList<SpeechSegment>>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const didInitialScrollRef = useRef(false);
+  const revealFailsafeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Tag pendingAnchor with its target windowEpoch so an old FlatList can NEVER consume a new window's scroll!
+  const pendingAnchorRef = useRef<{ epoch: number; globalIdx: number } | null>(
+    speechDoc && speechDoc.segments.length > 0
+      ? { epoch: 0, globalIdx: initialTargetRef.current }
+      : null
+  );
+  const didInitDocRef = useRef(Boolean(speechDoc && speechDoc.segments.length > 0));
   const userScrolledRef = useRef(false);
+  const latestViewportSegRef = useRef<number>(initialTargetRef.current);
   const lastReadPersistRef = useRef(0);
+  const lastExpandUpRef = useRef(0);
+  const lastExpandDownRef = useRef(0);
+  const listOpacity = useRef(new Animated.Value(initialTargetRef.current > 0 ? 0 : 1)).current;
   const isDirty = draft !== savedSnapshot;
+
+  const revealListSmoothly = useCallback(() => {
+    if (revealFailsafeRef.current) {
+      clearTimeout(revealFailsafeRef.current);
+      revealFailsafeRef.current = null;
+    }
+    Animated.timing(listOpacity, {
+      toValue: 1,
+      duration: 110,
+      useNativeDriver: true
+    }).start();
+  }, [listOpacity]);
+
+  // Delay loading spinner by 180ms so fast SAF reads (~25ms) never flash a spinner
+  useEffect(() => {
+    if (!loadingContent) {
+      setShowDelayedSpinner(false);
+      return;
+    }
+    const t = setTimeout(() => setShowDelayedSpinner(true), 180);
+    return () => clearTimeout(t);
+  }, [loadingContent]);
 
   // Sync draft when SAF content finishes async load
   useEffect(() => {
@@ -154,104 +227,250 @@ export function DocumentWorkspaceScreen({
   useEffect(() => {
     return () => {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+      if (revealFailsafeRef.current) clearTimeout(revealFailsafeRef.current);
     };
   }, []);
 
-  const isThisDocPlaying =
-    playback.activeItemId === item.id && playback.activeItemKind === "markdown";
-  const hasAnyActivePlayback = Boolean(
-    playback.activeItemId || playback.isPlaying || playback.isBuffering || playback.activeTitle
-  );
-
-  // Silent breakpoint calculation (NEVER rendered as a flashing badge during quiet reading)
-  const readIdx = item.lastReadSegmentIndex ?? 0;
-  const listenIdx = item.lastSegmentIndex ?? 0;
-  const savedBreakpointIdx =
-    readIdx > 0 && listenIdx > 0
-      ? (item.lastListenedAt ?? 0) >= (item.lastOpenedAt ?? 0)
-        ? listenIdx
-        : readIdx
-      : Math.max(readIdx, listenIdx);
-
-  const activeSegIdx = isThisDocPlaying
-    ? playback.currentSegmentIndex
-    : userScrolledRef.current
-      ? viewportSegIdx
-      : savedBreakpointIdx;
-
-  // Reliable jump-scroll that survives unmeasured variable-height FlatList items
-  const scrollToSegmentSafely = useCallback(
-    (targetIdx: number, animated = true) => {
-      const total = speechDoc?.segments.length ?? 0;
-      if (total === 0 || targetIdx < 0 || targetIdx >= total) return;
-      try {
-        listRef.current?.scrollToIndex({
-          index: targetIdx,
-          animated,
-          viewPosition: 0.28
-        });
-      } catch {
-        // fallback handled by onScrollToIndexFailed
-      }
-    },
-    [speechDoc]
-  );
-
-  // Silently restore saved breakpoint once on open (no visual highlight unless actually playing)
+  // Clamp window when speechDoc finishes async loading or changes after edit
   useEffect(() => {
-    if (editing || !speechDoc || didInitialScrollRef.current) return;
-    didInitialScrollRef.current = true;
-    const target = isThisDocPlaying ? playback.currentSegmentIndex : savedBreakpointIdx;
-    setViewportSegIdx(target);
-    if (target > 0) {
-      const timer = setTimeout(() => {
-        scrollToSegmentSafely(target, false);
-      }, 120);
-      return () => clearTimeout(timer);
+    if (!speechDoc) return;
+    const total = speechDoc.segments.length;
+    if (total === 0) {
+      revealListSmoothly();
+      return;
     }
+    if (!didInitDocRef.current) {
+      didInitDocRef.current = true;
+      const anchor = Math.max(
+        0,
+        Math.min(total - 1, isThisDocPlaying ? playback.currentSegmentIndex : savedBreakpointIdx)
+      );
+      latestViewportSegRef.current = anchor;
+      setViewportSegIdx(anchor);
+      const start = Math.max(0, anchor - WINDOW_BEFORE);
+      const end = Math.min(total, anchor + WINDOW_AFTER);
+      setWindowRange({ start, end });
+      if (anchor === 0) {
+        pendingAnchorRef.current = null;
+        revealListSmoothly();
+      } else {
+        listOpacity.setValue(0);
+        setWindowEpoch((prevEpoch) => {
+          const nextEpoch = prevEpoch + 1;
+          pendingAnchorRef.current = { epoch: nextEpoch, globalIdx: anchor };
+          return nextEpoch;
+        });
+      }
+      return;
+    }
+    // Keep window valid after edits that shorten the document
+    setWindowRange((prev) => {
+      const nextEnd = Math.min(total, Math.max(prev.end, prev.start + WINDOW_AFTER));
+      const nextStart = Math.min(prev.start, Math.max(0, total - 1));
+      if (nextStart === prev.start && nextEnd === prev.end) return prev;
+      return { start: nextStart, end: nextEnd };
+    });
   }, [
-    editing,
     speechDoc,
     isThisDocPlaying,
     playback.currentSegmentIndex,
     savedBreakpointIdx,
-    scrollToSegmentSafely
+    listOpacity,
+    revealListSmoothly
   ]);
+
+  const windowSegments = useMemo(() => {
+    if (!speechDoc) return [];
+    const safeStart = Math.max(0, Math.min(speechDoc.segments.length, windowRange.start));
+    const safeEnd = Math.max(safeStart, Math.min(speechDoc.segments.length, windowRange.end));
+    return speechDoc.segments.slice(safeStart, safeEnd);
+  }, [speechDoc, windowRange]);
+
+  const windowRangeRef = useRef(windowRange);
+  windowRangeRef.current = windowRange;
+  const totalSegsRef = useRef(totalSegs);
+  totalSegsRef.current = totalSegs;
+
+  // Silent positioning inside the newly mounted window (ONLY runs for matching windowEpoch!)
+  useEffect(() => {
+    if (editing || !speechDoc || windowSegments.length === 0) return;
+    const pending = pendingAnchorRef.current;
+    if (!pending || pending.epoch !== windowEpoch) return;
+    pendingAnchorRef.current = null;
+
+    const localIdx = Math.max(
+      0,
+      Math.min(windowSegments.length - 1, pending.globalIdx - windowRange.start)
+    );
+
+    if (localIdx === 0) {
+      revealListSmoothly();
+      return;
+    }
+
+    // Guaranteed failsafe so opacity can never remain hidden
+    if (revealFailsafeRef.current) clearTimeout(revealFailsafeRef.current);
+    revealFailsafeRef.current = setTimeout(() => {
+      revealListSmoothly();
+    }, 260);
+
+    let settledTimer: ReturnType<typeof setTimeout> | null = null;
+    const frame = requestAnimationFrame(() => {
+      try {
+        listRef.current?.scrollToIndex({
+          index: localIdx,
+          animated: false,
+          viewPosition: 0.02
+        });
+        // Second silent settle pass after variable-height Markdown items finish layout
+        settledTimer = setTimeout(() => {
+          try {
+            listRef.current?.scrollToIndex({
+              index: localIdx,
+              animated: false,
+              viewPosition: 0.02
+            });
+          } catch {
+            // handled by onScrollToIndexFailed
+          }
+          revealListSmoothly();
+        }, 55);
+      } catch {
+        revealListSmoothly();
+      }
+    });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      if (settledTimer) clearTimeout(settledTimer);
+    };
+  }, [editing, speechDoc, windowEpoch, windowSegments.length, windowRange.start, revealListSmoothly]);
+
+  // Teleport or scroll smoothly to any global segment index (used by TOC, Re-center, and Voice auto-follow)
+  const jumpToGlobalSegment = useCallback(
+    (targetGlobalIdx: number, smoothIfInWindow: boolean) => {
+      const total = totalSegsRef.current;
+      if (total === 0) return;
+      const clamped = Math.max(0, Math.min(total - 1, targetGlobalIdx));
+      const { start, end } = windowRangeRef.current;
+
+      // If target is already comfortably inside the mounted window, scroll directly without remounting
+      if (clamped >= start && clamped < end) {
+        const localIdx = clamped - start;
+        try {
+          listRef.current?.scrollToIndex({
+            index: localIdx,
+            animated: smoothIfInWindow,
+            viewPosition: smoothIfInWindow ? 0.26 : 0.02
+          });
+        } catch {
+          // handled by onScrollToIndexFailed
+        }
+        return;
+      }
+
+      // Far jump (e.g. TOC chapter across 200 segments): instant silent window teleport + 110ms fade-in
+      listOpacity.setValue(0);
+      const nextStart = Math.max(0, clamped - WINDOW_BEFORE);
+      const nextEnd = Math.min(total, clamped + WINDOW_AFTER);
+      setWindowRange({ start: nextStart, end: nextEnd });
+      setWindowEpoch((prevEpoch) => {
+        const nextEpoch = prevEpoch + 1;
+        pendingAnchorRef.current = { epoch: nextEpoch, globalIdx: clamped };
+        return nextEpoch;
+      });
+    },
+    [listOpacity]
+  );
 
   // Auto-follow active segment ONLY while actively listening to this doc
   useEffect(() => {
     if (editing || !autoFollow || !speechDoc || !isThisDocPlaying) return;
     const timer = setTimeout(() => {
-      scrollToSegmentSafely(playback.currentSegmentIndex, true);
-    }, 100);
+      jumpToGlobalSegment(playback.currentSegmentIndex, true);
+    }, 80);
     return () => clearTimeout(timer);
-  }, [editing, autoFollow, playback.currentSegmentIndex, speechDoc, isThisDocPlaying, scrollToSegmentSafely]);
+  }, [editing, autoFollow, playback.currentSegmentIndex, speechDoc, isThisDocPlaying, jumpToGlobalSegment]);
 
-  // Silent background viewport tracker (persists reading position without flashing any UI tag)
+  // Silent background viewport tracker + bidirectional on-demand window expansion
   const isThisDocPlayingRef = useRef(isThisDocPlaying);
   isThisDocPlayingRef.current = isThisDocPlaying;
-  const totalSegsRef = useRef(0);
-  totalSegsRef.current = speechDoc?.segments.length ?? 0;
   const onReadProgressRef = useRef(onReadProgressChange);
   onReadProgressRef.current = onReadProgressChange;
 
+  const flushReadingProgressNow = useCallback(() => {
+    const total = totalSegsRef.current;
+    if (total === 0 || !userScrolledRef.current || isThisDocPlayingRef.current) return;
+    lastReadPersistRef.current = Date.now();
+    onReadProgressRef.current(latestViewportSegRef.current, total);
+  }, []);
+
+  // Guarantee exact final reading position is persisted whenever exiting back to 资料
+  useEffect(() => {
+    return () => {
+      flushReadingProgressNow();
+    };
+  }, [flushReadingProgressNow]);
+
   const viewabilityConfigRef = useRef({
-    itemVisiblePercentThreshold: 40,
-    minimumViewTime: 350
+    itemVisiblePercentThreshold: 25,
+    minimumViewTime: 80
   });
   const onViewableItemsChangedRef = useRef(
-    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
-      if (isThisDocPlayingRef.current || !userScrolledRef.current) return;
+    ({
+      viewableItems
+    }: {
+      viewableItems: Array<{ index?: number | null; item?: unknown }>;
+    }) => {
       const total = totalSegsRef.current;
       if (total === 0 || viewableItems.length === 0) return;
-      const first = viewableItems[0];
-      const idx = typeof first?.index === "number" ? first.index : -1;
-      if (idx < 0) return;
-      setViewportSegIdx(idx);
+
+      const firstToken = viewableItems[0];
+      const lastToken = viewableItems[viewableItems.length - 1];
+      const firstLocal = typeof firstToken?.index === "number" ? firstToken.index : -1;
+      const lastLocal = typeof lastToken?.index === "number" ? lastToken.index : -1;
+      const firstSeg = firstToken?.item as SpeechSegment | undefined;
       const now = Date.now();
-      if (now - lastReadPersistRef.current < 1500) return;
-      lastReadPersistRef.current = now;
-      onReadProgressRef.current(idx, total);
+
+      // 1. Bidirectional on-demand window expansion as user scrolls near either edge
+      if (userScrolledRef.current) {
+        const { start, end } = windowRangeRef.current;
+        const winLen = end - start;
+
+        if (
+          firstLocal >= 0 &&
+          firstLocal <= TOP_TRIGGER_LOCAL_IDX &&
+          start > 0 &&
+          now - lastExpandUpRef.current > 260
+        ) {
+          lastExpandUpRef.current = now;
+          setWindowRange((prev) => ({
+            start: Math.max(0, prev.start - EXPAND_STEP_UP),
+            end: prev.end
+          }));
+        } else if (
+          lastLocal >= 0 &&
+          winLen - 1 - lastLocal <= BOTTOM_TRIGGER_REMAINING &&
+          end < total &&
+          now - lastExpandDownRef.current > 200
+        ) {
+          lastExpandDownRef.current = now;
+          setWindowRange((prev) => ({
+            start: prev.start,
+            end: Math.min(total, prev.end + EXPAND_STEP_DOWN)
+          }));
+        }
+      }
+
+      // 2. Silently persist pure-reading global segment index (no visual flash)
+      if (!isThisDocPlayingRef.current && userScrolledRef.current && firstSeg) {
+        latestViewportSegRef.current = firstSeg.index;
+        setViewportSegIdx(firstSeg.index);
+        if (now - lastReadPersistRef.current >= 900) {
+          lastReadPersistRef.current = now;
+          onReadProgressRef.current(firstSeg.index, total);
+        }
+      }
     }
   );
 
@@ -270,6 +489,12 @@ export function DocumentWorkspaceScreen({
       }
     })
   ).current;
+
+  const activeSegIdx = isThisDocPlaying
+    ? playback.currentSegmentIndex
+    : userScrolledRef.current
+      ? viewportSegIdx
+      : savedBreakpointIdx;
 
   const markdownStyle: MarkdownStyle = useMemo(() => {
     const lhPx = Math.round(fontSize * lineHeight);
@@ -379,6 +604,7 @@ export function DocumentWorkspaceScreen({
       if (!ok) return;
     }
     setEditing(false);
+    revealListSmoothly();
     onModeChanged(isThisDocPlaying ? "voice" : "read");
   };
 
@@ -408,15 +634,18 @@ export function DocumentWorkspaceScreen({
   };
 
   const handleHeadingSelect = (segIdx: number) => {
+    userScrolledRef.current = true;
+    latestViewportSegRef.current = segIdx;
     setViewportSegIdx(segIdx);
-    onReadProgressChange(segIdx, speechDoc?.segments.length ?? 0);
+    onReadProgressChange(segIdx, totalSegs);
     if (isThisDocPlaying && playback.isPlaying) {
       setAutoFollow(true);
       onPlayFromSegment(segIdx, draft);
     } else {
       setAutoFollow(false);
     }
-    scrollToSegmentSafely(segIdx, true);
+    // Instant window teleport for far headings, silent jump for nearby headings
+    jumpToGlobalSegment(segIdx, false);
   };
 
   const insertAtCursor = (snippet: string) => {
@@ -575,150 +804,182 @@ export function DocumentWorkspaceScreen({
     );
   }
 
-  // --- Mode 1: Pure Immersive Reading + Live Voice Sync + Unified MiniPlayer ---
-  const totalSegs = speechDoc?.segments.length ?? 0;
-
+  // --- Mode 1: Pure Immersive Reading (Windowed Slice + Zero-Flash Fade-in) ---
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
       {loadingContent ? (
         <View style={styles.loadingWrap}>
-          <ActivityIndicator size="large" color={palette.accent} />
-          <Text style={[styles.loadingText, { color: palette.textMuted }]}>正在读取本地文档...</Text>
+          {showDelayedSpinner && (
+            <>
+              <ActivityIndicator size="large" color={palette.accent} />
+              <Text style={[styles.loadingText, { color: palette.textMuted }]}>
+                正在读取本地文档...
+              </Text>
+            </>
+          )}
         </View>
       ) : (
         <View style={{ flex: 1 }}>
-          <FlatList
-            ref={listRef}
-            data={speechDoc?.segments ?? []}
-            keyExtractor={(seg) => seg.id}
-            contentContainerStyle={styles.segmentListContent}
-            showsVerticalScrollIndicator={false}
-            removeClippedSubviews={false}
-            windowSize={9}
-            initialNumToRender={16}
-            onScrollBeginDrag={() => {
-              userScrolledRef.current = true;
-              setAutoFollow(false);
-              if (menuOpen) onMenuOpenChange(false);
-            }}
-            viewabilityConfig={viewabilityConfigRef.current}
-            onViewableItemsChanged={onViewableItemsChangedRef.current}
-            onScrollToIndexFailed={(info) => {
-              const approx = info.averageItemLength * info.index;
-              listRef.current?.scrollToOffset({ offset: approx, animated: false });
-              if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
-              retryTimerRef.current = setTimeout(() => {
-                try {
-                  listRef.current?.scrollToIndex({
-                    index: info.index,
-                    animated: true,
-                    viewPosition: 0.28
-                  });
-                } catch {
-                  // stay at approximate offset
+          <Animated.View style={{ flex: 1, opacity: listOpacity }}>
+            <FlatList
+              key={`win-${windowEpoch}`}
+              ref={listRef}
+              data={windowSegments}
+              keyExtractor={(seg) => seg.id}
+              contentContainerStyle={styles.segmentListContent}
+              showsVerticalScrollIndicator={false}
+              removeClippedSubviews={false}
+              windowSize={7}
+              initialNumToRender={24}
+              maxToRenderPerBatch={14}
+              maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+              onEndReachedThreshold={0.45}
+              onEndReached={() => {
+                const { end } = windowRangeRef.current;
+                const total = totalSegsRef.current;
+                const now = Date.now();
+                if (end < total && now - lastExpandDownRef.current > 200) {
+                  lastExpandDownRef.current = now;
+                  setWindowRange((prev) => ({
+                    start: prev.start,
+                    end: Math.min(total, prev.end + EXPAND_STEP_DOWN)
+                  }));
                 }
-              }, 160);
-            }}
-            ListEmptyComponent={
-              <View style={styles.emptyDocWrap}>
-                <Text style={[styles.emptyDocText, { color: palette.textMuted }]}>
-                  空白文档，上滑底部工具栏点「编辑」开始写作或粘贴。
-                </Text>
-              </View>
-            }
-            renderItem={({ item: seg }) => {
-              // ONLY highlight while actively listening to this document — zero flashing during pure reading!
-              const active = seg.index === playback.currentSegmentIndex && isThisDocPlaying;
-              const isHr = seg.kind === "hr";
-
-              if (isHr) {
-                return <View style={[styles.hrLine, { backgroundColor: palette.border }]} />;
+              }}
+              onScrollBeginDrag={() => {
+                userScrolledRef.current = true;
+                setAutoFollow(false);
+                if (menuOpen) onMenuOpenChange(false);
+              }}
+              onScrollEndDrag={flushReadingProgressNow}
+              onMomentumScrollEnd={flushReadingProgressNow}
+              viewabilityConfig={viewabilityConfigRef.current}
+              onViewableItemsChanged={onViewableItemsChangedRef.current}
+              onScrollToIndexFailed={(info) => {
+                // Always jump SILENTLY (animated: false) so user never sees dizzying rapid scrolling
+                const approx = info.averageItemLength * info.index;
+                listRef.current?.scrollToOffset({ offset: approx, animated: false });
+                if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+                retryTimerRef.current = setTimeout(() => {
+                  try {
+                    listRef.current?.scrollToIndex({
+                      index: info.index,
+                      animated: false,
+                      viewPosition: 0.02
+                    });
+                  } catch {
+                    // stay at approximate offset
+                  }
+                  revealListSmoothly();
+                }, 48);
+              }}
+              ListEmptyComponent={
+                <View style={styles.emptyDocWrap}>
+                  <Text style={[styles.emptyDocText, { color: palette.textMuted }]}>
+                    空白文档，上滑底部工具栏点「编辑」开始写作或粘贴。
+                  </Text>
+                </View>
               }
+              renderItem={({ item: seg }) => {
+                // ONLY highlight while actively listening to this document — zero flashing during pure reading!
+                const active = seg.index === playback.currentSegmentIndex && isThisDocPlaying;
+                const isHr = seg.kind === "hr";
 
-              const triggerPlay = () => {
-                if (menuOpen) {
-                  onMenuOpenChange(false);
-                  return;
+                if (isHr) {
+                  return <View style={[styles.hrLine, { backgroundColor: palette.border }]} />;
                 }
-                if (!seg.speakable) return;
-                setAutoFollow(true);
-                onPlayFromSegment(seg.index, draft);
-              };
 
-              const engTokens = extractEnglishTokens(seg.spokenText);
-              const handleLongPress = () => {
-                if (tapToPlay === "longpress") {
-                  triggerPlay();
-                } else if (engTokens.length > 0) {
-                  setWordFixSentence(seg.spokenText);
-                }
-              };
+                const triggerPlay = () => {
+                  if (menuOpen) {
+                    onMenuOpenChange(false);
+                    return;
+                  }
+                  if (!seg.speakable) return;
+                  setAutoFollow(true);
+                  onPlayFromSegment(seg.index, draft);
+                };
 
-              return (
-                <Pressable
-                  onPress={tapToPlay === "single" ? triggerPlay : menuOpen ? () => onMenuOpenChange(false) : undefined}
-                  onLongPress={handleLongPress}
-                  style={[
-                    styles.segCard,
-                    active
-                      ? {
-                          backgroundColor: palette.accentHighlightBg,
-                          borderColor: palette.accentHighlightBorder,
-                          borderLeftWidth: 3.5
-                        }
-                      : {
-                          backgroundColor: "transparent",
-                          borderColor: "transparent",
-                          borderLeftWidth: 0
-                        }
-                  ]}
-                >
-                  {active && (
-                    <View style={styles.activeBadgeRow}>
-                      <Text style={[styles.activeBadge, { color: palette.accent }]}>
-                        {playback.isBuffering
-                          ? "正在缓冲..."
-                          : playback.isPlaying
-                            ? "正在朗读"
-                            : "已暂停"}
-                      </Text>
-                      {engTokens.length > 0 && (
-                        <Pressable
-                          onPress={(e) => {
-                            e.stopPropagation();
-                            setWordFixSentence(seg.spokenText);
-                          }}
-                          hitSlop={8}
-                          style={[styles.fixWordPill, { backgroundColor: palette.surface }]}
-                        >
-                          <Text style={[styles.fixWordPillText, { color: palette.accent }]}>
-                            {engTokens.length === 1
-                              ? `纠音 · ${engTokens[0]}`
-                              : `纠音 · ${engTokens.length} 词`}
-                          </Text>
-                        </Pressable>
-                      )}
+                const engTokens = extractEnglishTokens(seg.spokenText);
+                const handleLongPress = () => {
+                  if (tapToPlay === "longpress") {
+                    triggerPlay();
+                  } else if (engTokens.length > 0) {
+                    setWordFixSentence(seg.spokenText);
+                  }
+                };
+
+                return (
+                  <Pressable
+                    onPress={
+                      tapToPlay === "single"
+                        ? triggerPlay
+                        : menuOpen
+                          ? () => onMenuOpenChange(false)
+                          : undefined
+                    }
+                    onLongPress={handleLongPress}
+                    style={[
+                      styles.segCard,
+                      active
+                        ? {
+                            backgroundColor: palette.accentHighlightBg,
+                            borderColor: palette.accentHighlightBorder,
+                            borderLeftWidth: 3.5
+                          }
+                        : {
+                            backgroundColor: "transparent",
+                            borderColor: "transparent",
+                            borderLeftWidth: 0
+                          }
+                    ]}
+                  >
+                    {active && (
+                      <View style={styles.activeBadgeRow}>
+                        <Text style={[styles.activeBadge, { color: palette.accent }]}>
+                          {playback.isBuffering
+                            ? "正在缓冲..."
+                            : playback.isPlaying
+                              ? "正在朗读"
+                              : "已暂停"}
+                        </Text>
+                        {engTokens.length > 0 && (
+                          <Pressable
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              setWordFixSentence(seg.spokenText);
+                            }}
+                            hitSlop={8}
+                            style={[styles.fixWordPill, { backgroundColor: palette.surface }]}
+                          >
+                            <Text style={[styles.fixWordPillText, { color: palette.accent }]}>
+                              {engTokens.length === 1
+                                ? `纠音 · ${engTokens[0]}`
+                                : `纠音 · ${engTokens.length} 词`}
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
+                    )}
+
+                    {/* Rich formatted Markdown preserved in BOTH reading and listening! */}
+                    <View pointerEvents="none">
+                      <EnrichedMarkdownText
+                        markdown={seg.rawMarkdown}
+                        markdownStyle={markdownStyle}
+                      />
                     </View>
-                  )}
-
-                  {/* Rich formatted Markdown preserved in BOTH reading and listening! */}
-                  <View pointerEvents="none">
-                    <EnrichedMarkdownText
-                      markdown={seg.rawMarkdown}
-                      markdownStyle={markdownStyle}
-                    />
-                  </View>
-                </Pressable>
-              );
-            }}
-          />
+                  </Pressable>
+                );
+              }}
+            />
+          </Animated.View>
 
           {/* Re-center pill when user manually scrolled away while listening */}
           {!autoFollow && isThisDocPlaying && !menuOpen && (
             <Pressable
               onPress={() => {
                 setAutoFollow(true);
-                scrollToSegmentSafely(playback.currentSegmentIndex, true);
+                jumpToGlobalSegment(playback.currentSegmentIndex, true);
               }}
               style={[styles.recenterBtn, { backgroundColor: palette.accentDark }]}
             >
@@ -729,10 +990,7 @@ export function DocumentWorkspaceScreen({
             </Pressable>
           )}
 
-          {/* Bottom Area:
-              - Menu revealed -> WeChat-Read style clean bottom toolbar (目录 / Aa / 编辑 / 听)
-              - Active playback (menu hidden) -> Exact same unified MiniPlayer (with close "×") + swipe-up to show menu
-              - Pure reading (no playback, menu hidden) -> Ultra-minimal "↑ 上滑显示工具栏" footer */}
+          {/* Bottom Area: Menu / Unified MiniPlayer / Pure Reading Footer */}
           {menuOpen ? (
             <View
               style={[
@@ -819,7 +1077,7 @@ export function DocumentWorkspaceScreen({
         </View>
       )}
 
-      {/* Overlay Top Bar (ONLY shown when menuOpen === true, just like WeChat Read!) */}
+      {/* Overlay Top Bar (ONLY shown when menuOpen === true) */}
       {menuOpen && (
         <View
           style={[

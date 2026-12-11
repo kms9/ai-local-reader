@@ -3,11 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   BackHandler,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
-  ToastAndroid,
   View
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -235,14 +233,11 @@ function ReaderShell() {
 
       const now = Date.now();
       if (now - lastBackPressRef.current < 2000) {
+        ctrl.showToast("", 0);
         return false;
       }
       lastBackPressRef.current = now;
-      const tip = "再滑一次返回退出 Local AI MD Reader";
-      ctrl.showToast(tip, 1900);
-      if (Platform.OS === "android") {
-        ToastAndroid.show(tip, ToastAndroid.SHORT);
-      }
+      ctrl.showToast("再滑一次退出应用", 1900);
       return true;
     });
     return () => sub.remove();
@@ -630,9 +625,22 @@ function ReaderShell() {
         onCreate={(text, openMode) => void handleQuickPasteCreate(text, openMode)}
       />
 
-      {/* Global Toast Banner */}
+      {/* Global In-App Bottom Toast Pill (zero system ToastAndroid lingering on launcher) */}
       {ctrl.toastMessage ? (
-        <View pointerEvents="none" style={styles.toastWrap}>
+        <View
+          pointerEvents="none"
+          style={[
+            styles.toastWrap,
+            {
+              bottom:
+                overlay.type === "none" &&
+                showLibraryMiniPlayer &&
+                Boolean(ctrl.playback.activeItemId)
+                  ? 132
+                  : 78
+            }
+          ]}
+        >
           <View style={[styles.toastPill, { backgroundColor: palette.accentDark }]}>
             <Text style={styles.toastText}>{ctrl.toastMessage}</Text>
           </View>
@@ -700,7 +708,6 @@ const styles = StyleSheet.create({
   },
   toastWrap: {
     position: "absolute",
-    top: 66,
     left: 20,
     right: 20,
     alignItems: "center"

@@ -113,8 +113,12 @@ export function useReaderController() {
   const lastProgressPersistRef = useRef<number>(0);
 
   const showToast = useCallback((msg: string, durationMs = 2400) => {
-    setToastMessage(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    if (!msg) {
+      setToastMessage(null);
+      return;
+    }
+    setToastMessage(msg);
     toastTimerRef.current = setTimeout(() => {
       setToastMessage(null);
     }, durationMs);
@@ -698,6 +702,7 @@ export function useReaderController() {
       persistProgressPatch(itemId, {
         lastReadSegmentIndex: segIdx,
         totalSegments,
+        lastMode: "read",
         lastOpenedAt: Date.now()
       });
     },
