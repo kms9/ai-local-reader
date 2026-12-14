@@ -101,15 +101,37 @@ export function useReaderController() {
   const [pinnedFolderPaths, setPinnedFolderPaths] = useState<string[]>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selfCheckText, setSelfCheckText] = useState<string>("就绪");
+  const [isAuditioning, setIsAuditioning] = useState(false);
+  const [auditioningVoiceId, setAuditioningVoiceId] = useState<number | null>(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const speechDocCacheRef = useRef<Map<string, { key: string; doc: SpeechDocument }>>(new Map());
+  const speechDocCacheRef = useRef<
+    Map<string, { content: string; policyKey: string; doc: SpeechDocument }>
+  >(new Map());
   const progressMapRef = useRef(progressMap);
   progressMapRef.current = progressMap;
   const activePlaybackItemIdRef = useRef(activePlaybackItemId);
   activePlaybackItemIdRef.current = activePlaybackItemId;
   const activePlaybackKindRef = useRef(activePlaybackKind);
   activePlaybackKindRef.current = activePlaybackKind;
+  const activePlaybackTitleRef = useRef(activePlaybackTitle);
+  activePlaybackTitleRef.current = activePlaybackTitle;
+  const telemetryRef = useRef(telemetry);
+  telemetryRef.current = telemetry;
+  const isAuditioningRef = useRef(false);
+  const auditionStartedAtRef = useRef(0);
+  const needsResumeFromSnapshotRef = useRef(false);
+  const preAuditionSnapshotRef = useRef<{
+    itemId: string;
+    kind: "markdown" | "audio";
+    title: string;
+    segmentIndex: number;
+    totalSegments: number;
+    currentHeading: string;
+    currentSegmentText: string;
+    audioPositionMs: number;
+    audioDurationMs: number;
+  } | null>(null);
   const lastProgressPersistRef = useRef<number>(0);
 
   const showToast = useCallback((msg: string, durationMs = 2400) => {
@@ -237,14 +259,19 @@ export function useReaderController() {
     }
 
     // Add local SQLite docs (created when SAF not bound, or quick scratch notes)
+    const isInsideRootTree = (p?: string | null): p is string =>
+      Boolean(p && (p === rootName || p.startsWith(`${rootName}/`)));
+
     for (const doc of localDocs) {
       const prog = progressMap[doc.id];
-      const fPath = safTreeUri ? `${rootName}/本地临时笔记` : doc.folderPath || LOCAL_INBOX_PATH;
+      const fallbackLocalFolder = safTreeUri ? `${rootName}/本地临时笔记` : LOCAL_INBOX_PATH;
+      const fPath = isInsideRootTree(doc.folderPath) ? doc.folderPath : fallbackLocalFolder;
       if (!folderMap.has(fPath)) {
+        const parentIdx = fPath.lastIndexOf("/");
         folderMap.set(fPath, {
           path: fPath,
           name: fPath.split("/").pop() || fPath,
-          parentPath: rootName
+          parentPath: parentIdx > 0 ? fPath.slice(0, parentIdx) : rootName
         });
       }
       outItems.push({
@@ -269,24 +296,26 @@ export function useReaderController() {
       });
     }
 
-    // Add imported standalone audio files
-    const audioFolder = `${rootName}/导入音频`;
-    if (importedAudios.length > 0 && !folderMap.has(audioFolder)) {
-      folderMap.set(audioFolder, {
-        path: audioFolder,
-        name: "导入音频",
-        parentPath: rootName
-      });
-    }
+    // Add imported standalone audio files (respect user-chosen folder inside current tree)
+    const defaultAudioFolder = `${rootName}/导入音频`;
     for (const aud of importedAudios) {
       const prog = progressMap[aud.id];
+      const fPath = isInsideRootTree(aud.folderPath) ? aud.folderPath : defaultAudioFolder;
+      if (!folderMap.has(fPath)) {
+        const parentIdx = fPath.lastIndexOf("/");
+        folderMap.set(fPath, {
+          path: fPath,
+          name: fPath.split("/").pop() || fPath,
+          parentPath: parentIdx > 0 ? fPath.slice(0, parentIdx) : rootName
+        });
+      }
       outItems.push({
         id: aud.id,
         title: aud.title,
         fileName: aud.fileName,
         kind: "audio",
         source: "imported_audio",
-        folderPath: audioFolder,
+        folderPath: fPath,
         updatedAt: formatDateFromMs(aud.updatedAt),
         sizeBytes: aud.sizeBytes,
         audioFormat: aud.audioFormat,
@@ -344,17 +373,19 @@ export function useReaderController() {
     safFolderDocIdCacheRef.current = next;
   }, [folders]);
 
-  // SpeechDocument memoized lookup with policy-aware cache
+  // SpeechDocument memoized lookup with exact content + policy comparison (immune to same-day same-length edits)
   const getSpeechDocument = useCallback(
     (item: MobileReaderItem | null): SpeechDocument | null => {
       if (!item || item.kind !== "markdown") return null;
       const content = item.markdownContent;
       if (content === undefined) return null;
-      const cacheKey = `${item.id}:${content.length}:${item.updatedAt}:${JSON.stringify(settings.policy)}`;
+      const policyKey = JSON.stringify(settings.policy);
       const cached = speechDocCacheRef.current.get(item.id);
-      if (cached && cached.key === cacheKey) return cached.doc;
+      if (cached && cached.content === content && cached.policyKey === policyKey) {
+        return cached.doc;
+      }
       const doc = parseMarkdownToSpeechDocument(item.id, content, settings.policy);
-      speechDocCacheRef.current.set(item.id, { key: cacheKey, doc });
+      speechDocCacheRef.current.set(item.id, { content, policyKey, doc });
       return doc;
     },
     [settings.policy]
@@ -380,9 +411,37 @@ export function useReaderController() {
     [telemetry?.kokoroReady]
   );
 
-  // Unified PlaybackSnapshot derived from native telemetry
+  // Unified PlaybackSnapshot derived from native telemetry (isolated from voice/word audition)
   const playback: PlaybackSnapshot = useMemo(() => {
-    if (!telemetry) return EMPTY_PLAYBACK;
+    const idlePlayback: PlaybackSnapshot = {
+      ...EMPTY_PLAYBACK,
+      playbackSpeed: settings.playbackSpeed
+    };
+
+    // During or right after an isolated audition clip, preserve any active book/audio snapshot
+    // (or stay cleanly idle if nothing was playing before audition)
+    if (isAuditioning || needsResumeFromSnapshotRef.current) {
+      const saved = preAuditionSnapshotRef.current;
+      if (saved && activePlaybackItemId === saved.itemId) {
+        return {
+          activeItemId: saved.itemId,
+          activeItemKind: saved.kind,
+          activeTitle: saved.title,
+          isPlaying: false,
+          isBuffering: false,
+          playbackSpeed: settings.playbackSpeed,
+          currentSegmentIndex: saved.segmentIndex,
+          totalSegments: saved.totalSegments,
+          currentHeading: saved.currentHeading,
+          windowBufferedCount: 0,
+          audioPositionMs: saved.audioPositionMs,
+          audioDurationMs: saved.audioDurationMs
+        };
+      }
+      return idlePlayback;
+    }
+
+    if (!telemetry) return idlePlayback;
     const isActiveStatus =
       telemetry.status === "PLAYING" ||
       telemetry.status === "PAUSED" ||
@@ -390,13 +449,14 @@ export function useReaderController() {
       telemetry.status === "LOADING_MODEL" ||
       telemetry.status === "COMPLETED";
 
-    if (!activePlaybackItemId && !isActiveStatus) {
-      return EMPTY_PLAYBACK;
+    if (!activePlaybackItemId) {
+      return idlePlayback;
+    }
+    if (!isActiveStatus) {
+      return idlePlayback;
     }
 
-    const activeItem = activePlaybackItemId
-      ? items.find((i) => i.id === activePlaybackItemId) ?? null
-      : null;
+    const activeItem = items.find((i) => i.id === activePlaybackItemId) ?? null;
 
     let currentHeading = "";
     if (activeItem && activeItem.kind === "markdown" && activeItem.markdownContent !== undefined) {
@@ -421,6 +481,7 @@ export function useReaderController() {
       audioDurationMs: telemetry.audioDurationMs
     };
   }, [
+    isAuditioning,
     telemetry,
     activePlaybackItemId,
     activePlaybackKind,
@@ -429,6 +490,13 @@ export function useReaderController() {
     getSpeechDocument,
     settings.playbackSpeed
   ]);
+
+  const effectiveCurrentSegmentText = useMemo(() => {
+    if (isAuditioning || needsResumeFromSnapshotRef.current) {
+      return preAuditionSnapshotRef.current?.currentSegmentText ?? "";
+    }
+    return telemetry?.currentSegmentText ?? "";
+  }, [isAuditioning, telemetry?.currentSegmentText]);
 
   const scanSafUri = useCallback(async (treeUri: string, silent = false) => {
     setSafScanning(true);
@@ -458,6 +526,23 @@ export function useReaderController() {
       if (!alive) return;
       setTelemetry(snap);
 
+      // NEVER overwrite book/audio progress in SQLite while auditioning a voice, rule, or word clip!
+      if (isAuditioningRef.current) {
+        const elapsedSinceAuditionStart = Date.now() - auditionStartedAtRef.current;
+        if (
+          elapsedSinceAuditionStart > 180 &&
+          (snap.status === "COMPLETED" || snap.status === "ERROR")
+        ) {
+          isAuditioningRef.current = false;
+          setIsAuditioning(false);
+          setAuditioningVoiceId(null);
+        }
+        return;
+      }
+      if (needsResumeFromSnapshotRef.current) {
+        return;
+      }
+
       // Throttled persist of live playback breakpoint into SQLite WAL
       const activeId = activePlaybackItemIdRef.current;
       const activeKind = activePlaybackKindRef.current;
@@ -485,21 +570,31 @@ export function useReaderController() {
             void upsertProgress(nextRow);
             setProgressMap((m) => ({ ...m, [activeId]: nextRow }));
           } else {
-            const nextRow: PersistedProgressRow = {
-              itemId: activeId,
-              // Keep reading breakpoint synced with live listening progress
-              lastReadSegmentIndex: snap.currentSegmentIndex,
-              lastSegmentIndex: snap.currentSegmentIndex,
-              totalSegments: snap.totalSegments || prev?.totalSegments || 0,
-              lastAudioPositionMs: prev?.lastAudioPositionMs ?? 0,
-              audioDurationMs: prev?.audioDurationMs ?? 0,
-              lastMode: "voice",
-              lastOpenedAt: Math.max(prev?.lastOpenedAt ?? 0, now),
-              lastListenedAt: now,
-              isPinned: prev?.isPinned ?? false
-            };
-            void upsertProgress(nextRow);
-            setProgressMap((m) => ({ ...m, [activeId]: nextRow }));
+            const nextTotal = snap.totalSegments || prev?.totalSegments || 0;
+            const unchangedDuringPlay =
+              snap.status === "PLAYING" &&
+              prev !== undefined &&
+              prev.lastSegmentIndex === snap.currentSegmentIndex &&
+              prev.lastReadSegmentIndex === snap.currentSegmentIndex &&
+              prev.totalSegments === nextTotal &&
+              prev.lastMode === "voice";
+            if (!unchangedDuringPlay) {
+              const nextRow: PersistedProgressRow = {
+                itemId: activeId,
+                // Keep reading breakpoint synced with live listening progress
+                lastReadSegmentIndex: snap.currentSegmentIndex,
+                lastSegmentIndex: snap.currentSegmentIndex,
+                totalSegments: nextTotal,
+                lastAudioPositionMs: prev?.lastAudioPositionMs ?? 0,
+                audioDurationMs: prev?.audioDurationMs ?? 0,
+                lastMode: "voice",
+                lastOpenedAt: Math.max(prev?.lastOpenedAt ?? 0, now),
+                lastListenedAt: now,
+                isPinned: prev?.isPinned ?? false
+              };
+              void upsertProgress(nextRow);
+              setProgressMap((m) => ({ ...m, [activeId]: nextRow }));
+            }
           }
         }
       }
@@ -770,7 +865,8 @@ export function useReaderController() {
       // Local SQLite doc or promoted sample doc
       const now = Date.now();
       const title = deriveTitleFromMarkdown(content, target.title);
-      const id = target.source === "sample" ? `local:${now}` : target.id;
+      const isSamplePromotion = target.source === "sample";
+      const id = isSamplePromotion ? `local:${now}` : target.id;
       const row: LocalDocRow = {
         id,
         title,
@@ -782,10 +878,44 @@ export function useReaderController() {
       };
       await upsertLocalDoc(row);
       setLocalDocs((prev) => [row, ...prev.filter((d) => d.id !== id)]);
+
+      if (isSamplePromotion) {
+        await migrateProgressId(itemId, id);
+        setProgressMap((prev) => {
+          const existing = prev[itemId];
+          const copy = { ...prev };
+          delete copy[itemId];
+          copy[id] = existing
+            ? { ...existing, itemId: id, lastOpenedAt: now }
+            : {
+                itemId: id,
+                lastReadSegmentIndex: target.lastReadSegmentIndex ?? 0,
+                lastSegmentIndex: target.lastSegmentIndex ?? 0,
+                totalSegments: target.totalSegments ?? 0,
+                lastAudioPositionMs: 0,
+                audioDurationMs: 0,
+                lastMode: "edit",
+                lastOpenedAt: now,
+                lastListenedAt: 0,
+                isPinned: Boolean(target.isPinned)
+              };
+          return copy;
+        });
+        if (activePlaybackItemIdRef.current === itemId) setActivePlaybackItemId(id);
+        if (lastListenItemId === itemId) {
+          setLastListenItemId(id);
+          void kvSet(KV_LAST_LISTEN_ITEM_ID, id);
+        }
+        if (lastReadItemId === itemId) {
+          setLastReadItemId(id);
+          void kvSet(KV_LAST_READ_ITEM_ID, id);
+        }
+      }
+
       showToast(`已保存到本地空间（${content.length} 字）`);
-      return { ok: true };
+      return { ok: true, promotedItemId: isSamplePromotion ? id : undefined };
     },
-    [safTreeUri, showToast]
+    [safTreeUri, showToast, lastListenItemId, lastReadItemId]
   );
 
   const findSafParentDocId = useCallback((folderPath?: string): string => {
@@ -1151,6 +1281,114 @@ export function useReaderController() {
     [safTreeUri, findSafParentDocId, scanSafUri, showToast, lastListenItemId, lastReadItemId]
   );
 
+  const renameItem = useCallback(
+    async (itemId: string, newTitleRaw: string): Promise<boolean> => {
+      const target = itemsRef.current.find((i) => i.id === itemId);
+      if (!target || target.source === "sample") {
+        showToast("内置示例文档不可重命名");
+        return false;
+      }
+      const cleanTitle = sanitizeFileName(newTitleRaw);
+      if (!cleanTitle || cleanTitle === target.title) return false;
+
+      const extMatch = target.fileName.match(/(\.[A-Za-z0-9]+)$/);
+      const ext = extMatch?.[1] ?? (target.kind === "markdown" ? ".md" : "");
+      const newFileName = cleanTitle.toLowerCase().endsWith(ext.toLowerCase())
+        ? cleanTitle
+        : `${cleanTitle}${ext}`;
+
+      if (target.source === "saf" && safTreeUri && target.safDocumentId) {
+        try {
+          const renamed = await NativeSafFs.renameDocument(
+            safTreeUri,
+            target.safDocumentId,
+            newFileName
+          );
+          const oldId = target.id;
+          const newId = `saf:${renamed.documentId}`;
+          if (oldId !== newId) {
+            await migrateProgressId(oldId, newId);
+            setProgressMap((prev) => {
+              const row = prev[oldId];
+              if (!row) return prev;
+              const copy = { ...prev };
+              delete copy[oldId];
+              copy[newId] = { ...row, itemId: newId };
+              return copy;
+            });
+            setContentCache((prev) => {
+              const cached = prev[oldId];
+              if (!cached) return prev;
+              const copy = { ...prev };
+              delete copy[oldId];
+              copy[newId] = cached;
+              return copy;
+            });
+            if (activePlaybackItemIdRef.current === oldId) {
+              setActivePlaybackItemId(newId);
+              setActivePlaybackTitle(cleanTitle);
+            }
+            if (lastListenItemId === oldId) {
+              setLastListenItemId(newId);
+              void kvSet(KV_LAST_LISTEN_ITEM_ID, newId);
+            }
+            if (lastReadItemId === oldId) {
+              setLastReadItemId(newId);
+              void kvSet(KV_LAST_READ_ITEM_ID, newId);
+            }
+          } else if (activePlaybackItemIdRef.current === oldId) {
+            setActivePlaybackTitle(cleanTitle);
+          }
+          await scanSafUri(safTreeUri, true);
+          showToast(`已重命名为「${cleanTitle}」`);
+          return true;
+        } catch (e) {
+          showToast(`重命名失败：${String(e)}`);
+          return false;
+        }
+      }
+
+      if (target.source === "local") {
+        const existing = localDocs.find((d) => d.id === target.id);
+        if (!existing) return false;
+        const updated: LocalDocRow = {
+          ...existing,
+          title: cleanTitle,
+          fileName: newFileName,
+          updatedAt: Date.now()
+        };
+        await upsertLocalDoc(updated);
+        setLocalDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+        if (activePlaybackItemIdRef.current === target.id) {
+          setActivePlaybackTitle(cleanTitle);
+        }
+        showToast(`已重命名为「${cleanTitle}」`);
+        return true;
+      }
+
+      if (target.source === "imported_audio") {
+        const existing = importedAudios.find((a) => a.id === target.id);
+        if (!existing) return false;
+        const updated: ImportedAudioRow = {
+          ...existing,
+          title: cleanTitle,
+          fileName: newFileName,
+          updatedAt: Date.now()
+        };
+        await upsertImportedAudio(updated);
+        setImportedAudios((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        if (activePlaybackItemIdRef.current === target.id) {
+          setActivePlaybackTitle(cleanTitle);
+        }
+        showToast(`已重命名为「${cleanTitle}」`);
+        return true;
+      }
+
+      return false;
+    },
+    [safTreeUri, scanSafUri, localDocs, importedAudios, showToast, lastListenItemId, lastReadItemId]
+  );
+
   const deleteItem = useCallback(
     async (itemId: string): Promise<boolean> => {
       const target = itemsRef.current.find((i) => i.id === itemId);
@@ -1278,6 +1516,26 @@ export function useReaderController() {
     }
   }, []);
 
+  const copyToClipboard = useCallback(
+    (text: string, toastLabel?: string): boolean => {
+      const cleaned = text.trim();
+      if (!cleaned) return false;
+      try {
+        const ok = NativeSafFs.writeClipboardText(cleaned);
+        if (ok) {
+          showToast(toastLabel ?? `已复制 ${cleaned.length} 字到剪贴板`);
+        } else {
+          showToast("复制失败，请重试");
+        }
+        return ok;
+      } catch {
+        showToast("复制失败，请重试");
+        return false;
+      }
+    },
+    [showToast]
+  );
+
   const importAudioFile = useCallback(async (): Promise<MobileReaderItem | null> => {
     try {
       const picked = await NativeSafFs.pickAudioFile();
@@ -1320,6 +1578,46 @@ export function useReaderController() {
   }, [rootFolderPath, showToast]);
 
   // --- Unified Playback (TTS + External Audio inside MediaSessionService) ---
+  const clearAuditionGuard = useCallback(() => {
+    isAuditioningRef.current = false;
+    needsResumeFromSnapshotRef.current = false;
+    preAuditionSnapshotRef.current = null;
+    setIsAuditioning(false);
+    setAuditioningVoiceId(null);
+  }, []);
+
+  const capturePreAuditionSnapshotIfNeeded = useCallback(() => {
+    if (isAuditioningRef.current || needsResumeFromSnapshotRef.current) {
+      // Already captured from the real book/audio before a previous audition clip; preserve it!
+      return;
+    }
+    const activeId = activePlaybackItemIdRef.current;
+    const activeKind = activePlaybackKindRef.current;
+    const snap = telemetryRef.current;
+    if (!activeId || !activeKind) {
+      preAuditionSnapshotRef.current = null;
+      return;
+    }
+    const item = itemsRef.current.find((i) => i.id === activeId) ?? null;
+    let heading = "";
+    if (item && item.kind === "markdown" && item.markdownContent !== undefined) {
+      const sd = getSpeechDocument(item);
+      heading = sd?.segments[snap?.currentSegmentIndex ?? 0]?.headingPath.at(-1) ?? "";
+    }
+    const prog = progressMapRef.current[activeId];
+    preAuditionSnapshotRef.current = {
+      itemId: activeId,
+      kind: activeKind,
+      title: activePlaybackTitleRef.current || snap?.activeTitle || item?.title || "语音播控",
+      segmentIndex: snap?.currentSegmentIndex ?? prog?.lastSegmentIndex ?? 0,
+      totalSegments: snap?.totalSegments || prog?.totalSegments || 0,
+      currentHeading: heading,
+      currentSegmentText: snap?.currentSegmentText ?? "",
+      audioPositionMs: snap?.audioPositionMs ?? prog?.lastAudioPositionMs ?? 0,
+      audioDurationMs: snap?.audioDurationMs || prog?.audioDurationMs || item?.durationMs || 0
+    };
+  }, [getSpeechDocument]);
+
   const playMarkdownFromSegment = useCallback(
     async (
       itemId: string,
@@ -1327,6 +1625,7 @@ export function useReaderController() {
       explicitContent?: string,
       overrideVoiceId?: number
     ) => {
+      clearAuditionGuard();
       let item = itemsRef.current.find((i) => i.id === itemId) ?? null;
       if (item && item.markdownContent === undefined && !explicitContent) {
         item = await ensureDocumentLoaded(itemId);
@@ -1382,11 +1681,12 @@ export function useReaderController() {
         title: item.title
       });
     },
-    [ensureDocumentLoaded, persistProgressPatch, settings, showToast]
+    [clearAuditionGuard, ensureDocumentLoaded, persistProgressPatch, settings, showToast]
   );
 
   const playExternalAudio = useCallback(
-    async (itemId: string, overrideItem?: MobileReaderItem) => {
+    async (itemId: string, overrideItem?: MobileReaderItem, explicitStartPosMs?: number) => {
+      clearAuditionGuard();
       const target = overrideItem ?? itemsRef.current.find((i) => i.id === itemId);
       if (!target || !target.safUri) {
         showToast("音频文件地址无效");
@@ -1394,7 +1694,10 @@ export function useReaderController() {
       }
 
       const prog = progressMapRef.current[target.id];
-      const startPos = prog?.lastAudioPositionMs ?? target.lastAudioPositionMs ?? 0;
+      const startPos =
+        explicitStartPosMs !== undefined
+          ? explicitStartPosMs
+          : prog?.lastAudioPositionMs ?? target.lastAudioPositionMs ?? 0;
 
       const now = Date.now();
       setActivePlaybackItemId(target.id);
@@ -1411,28 +1714,57 @@ export function useReaderController() {
         playbackSpeed: settings.playbackSpeed
       });
     },
-    [persistProgressPatch, settings.playbackSpeed, showToast]
+    [clearAuditionGuard, persistProgressPatch, settings.playbackSpeed, showToast]
   );
 
   const togglePlayPause = useCallback(() => {
+    if (isAuditioningRef.current || needsResumeFromSnapshotRef.current) {
+      const saved = preAuditionSnapshotRef.current;
+      if (saved) {
+        if (saved.kind === "audio") {
+          void playExternalAudio(saved.itemId, undefined, saved.audioPositionMs);
+        } else {
+          void playMarkdownFromSegment(saved.itemId, saved.segmentIndex);
+        }
+        return;
+      }
+      clearAuditionGuard();
+      NativeMediaTts.stop();
+      return;
+    }
     NativeMediaTts.togglePauseResume();
-  }, []);
+  }, [clearAuditionGuard, playExternalAudio, playMarkdownFromSegment]);
 
   const stopPlayback = useCallback(() => {
+    clearAuditionGuard();
     NativeMediaTts.stop();
     setActivePlaybackItemId(null);
     setActivePlaybackKind(null);
     setActivePlaybackTitle("");
-  }, []);
+  }, [clearAuditionGuard]);
 
-  const stepSegment = useCallback((delta: number) => {
-    if (delta > 0) NativeMediaTts.skipNext();
-    else if (delta < 0) NativeMediaTts.skipPrev();
-  }, []);
+  const stepSegment = useCallback(
+    (delta: number) => {
+      if (isAuditioningRef.current || needsResumeFromSnapshotRef.current) {
+        const saved = preAuditionSnapshotRef.current;
+        if (saved && saved.kind === "markdown") {
+          const maxIdx = Math.max(0, saved.totalSegments - 1);
+          const nextIdx = Math.max(0, Math.min(maxIdx, saved.segmentIndex + delta));
+          void playMarkdownFromSegment(saved.itemId, nextIdx);
+          return;
+        }
+      }
+      if (delta > 0) NativeMediaTts.skipNext();
+      else if (delta < 0) NativeMediaTts.skipPrev();
+    },
+    [playMarkdownFromSegment]
+  );
 
   const jumpToSegment = useCallback(
     (itemId: string, segmentIndex: number, explicitContent?: string) => {
       if (
+        !isAuditioningRef.current &&
+        !needsResumeFromSnapshotRef.current &&
         activePlaybackItemIdRef.current === itemId &&
         activePlaybackKindRef.current === "markdown" &&
         telemetry &&
@@ -1448,13 +1780,38 @@ export function useReaderController() {
     [playMarkdownFromSegment, telemetry]
   );
 
-  const seekExternalAudio = useCallback((positionMs: number) => {
-    NativeMediaTts.seekExternalAudio(positionMs);
-  }, []);
+  const seekExternalAudio = useCallback(
+    (positionMs: number) => {
+      if (isAuditioningRef.current || needsResumeFromSnapshotRef.current) {
+        const saved = preAuditionSnapshotRef.current;
+        if (saved && saved.kind === "audio") {
+          void playExternalAudio(saved.itemId, undefined, positionMs);
+          return;
+        }
+      }
+      NativeMediaTts.seekExternalAudio(positionMs);
+    },
+    [playExternalAudio]
+  );
 
-  const seekByDeltaMs = useCallback((deltaMs: number) => {
-    NativeMediaTts.seekByDeltaMs(deltaMs);
-  }, []);
+  const seekByDeltaMs = useCallback(
+    (deltaMs: number) => {
+      if (isAuditioningRef.current || needsResumeFromSnapshotRef.current) {
+        const saved = preAuditionSnapshotRef.current;
+        if (saved) {
+          if (saved.kind === "audio") {
+            const nextPos = Math.max(0, saved.audioPositionMs + deltaMs);
+            void playExternalAudio(saved.itemId, undefined, nextPos);
+          } else {
+            void playMarkdownFromSegment(saved.itemId, saved.segmentIndex);
+          }
+          return;
+        }
+      }
+      NativeMediaTts.seekByDeltaMs(deltaMs);
+    },
+    [playExternalAudio, playMarkdownFromSegment]
+  );
 
   // --- Settings Updates ---
   const updateSettings = useCallback((updater: (prev: MobileSettings) => MobileSettings) => {
@@ -1519,7 +1876,17 @@ export function useReaderController() {
   const selectVoice = useCallback(
     (voiceId: number) => {
       updateSettings((prev) => ({ ...prev, activeVoiceId: voiceId }));
-      // If actively playing a markdown document, seamlessly restart from current segment with new voice
+      // If actively playing/paused on a markdown document (even after auditioning voices),
+      // seamlessly restart from the real saved segment index with the new voice!
+      const saved = preAuditionSnapshotRef.current;
+      if (
+        (isAuditioningRef.current || needsResumeFromSnapshotRef.current) &&
+        saved &&
+        saved.kind === "markdown"
+      ) {
+        void playMarkdownFromSegment(saved.itemId, saved.segmentIndex, undefined, voiceId);
+        return;
+      }
       const activeId = activePlaybackItemIdRef.current;
       if (
         activeId &&
@@ -1564,24 +1931,32 @@ export function useReaderController() {
     async (text: string, overrideVoiceId?: number) => {
       const sample = text.trim() || "你好，欢迎使用离线语音阅读，支持中英混读与流畅跟读。";
       const speakerId = overrideVoiceId ?? settings.activeVoiceId;
-      // Preserve active document reference if merely auditioning another voice from picker
-      if (overrideVoiceId === undefined) {
-        setActivePlaybackItemId(null);
-        setActivePlaybackKind("markdown");
-        setActivePlaybackTitle("音色试听");
+      // Isolate audition from main book/audio playback & SQLite breakpoint persistence
+      capturePreAuditionSnapshotIfNeeded();
+      auditionStartedAtRef.current = Date.now();
+      isAuditioningRef.current = true;
+      needsResumeFromSnapshotRef.current = Boolean(preAuditionSnapshotRef.current);
+      setIsAuditioning(true);
+      setAuditioningVoiceId(overrideVoiceId ?? null);
+      try {
+        await NativeMediaTts.startStreaming({
+          rawText: sample,
+          modelId: "kokoro-fp32-multi-lang-v1_1",
+          numThreads: 6,
+          speakerId,
+          playbackSpeed: settings.playbackSpeed,
+          nativeSpeedMode: true,
+          startSegmentIndex: 0,
+          title: "音色试听"
+        });
+      } catch (e) {
+        isAuditioningRef.current = false;
+        setIsAuditioning(false);
+        setAuditioningVoiceId(null);
+        showToast(`试听失败：${String(e)}`);
       }
-      await NativeMediaTts.startStreaming({
-        rawText: sample,
-        modelId: "kokoro-fp32-multi-lang-v1_1",
-        numThreads: 6,
-        speakerId,
-        playbackSpeed: settings.playbackSpeed,
-        nativeSpeedMode: true,
-        startSegmentIndex: 0,
-        title: "音色试听"
-      });
     },
-    [settings]
+    [capturePreAuditionSnapshotIfNeeded, settings.activeVoiceId, settings.playbackSpeed, showToast]
   );
 
   const refreshWordAudioCache = useCallback(() => {
@@ -1622,10 +1997,19 @@ export function useReaderController() {
 
   const auditionWordAudio = useCallback(
     (wordOrFileName: string) => {
+      capturePreAuditionSnapshotIfNeeded();
+      auditionStartedAtRef.current = Date.now();
+      isAuditioningRef.current = true;
+      needsResumeFromSnapshotRef.current = Boolean(preAuditionSnapshotRef.current);
+      setIsAuditioning(true);
       const ok = NativeMediaTts.auditionWordAudio(wordOrFileName);
-      if (!ok) showToast("未找到该词条音频");
+      if (!ok) {
+        isAuditioningRef.current = false;
+        setIsAuditioning(false);
+        showToast("未找到该词条音频");
+      }
     },
-    [showToast]
+    [capturePreAuditionSnapshotIfNeeded, showToast]
   );
 
   const regenerateWordAudio = useCallback(
@@ -1764,12 +2148,24 @@ export function useReaderController() {
 
       // 2. If word audio cache with DeepSeek key is active, immediately re-record crisp word WAV
       let rerecordOk = true;
-      if (settings.wordAudioEnabled && telemetry?.wordAudioHasKey) {
+      const canRerecordWordAudio = Boolean(settings.wordAudioEnabled && telemetry?.wordAudioHasKey);
+      if (canRerecordWordAudio) {
         rerecordOk = await regenerateWordAudio(cleanWord, cleanPrompt);
+      } else if (cleanPrompt === cleanWord) {
+        showToast("请修改期望读法，或在设置中开启英文词音库并配置 API Key 后重录");
+        return false;
       }
 
       // 3. Replay current segment from fresh synthesis if currently listening to a doc
+      const saved = preAuditionSnapshotRef.current;
       const activeId = activePlaybackItemIdRef.current;
+      const replaySegIdx =
+        (isAuditioningRef.current || needsResumeFromSnapshotRef.current) &&
+        saved &&
+        saved.itemId === activeId
+          ? saved.segmentIndex
+          : telemetry?.currentSegmentIndex ?? 0;
+
       if (
         replayCurrentSegment &&
         activeId &&
@@ -1777,7 +2173,7 @@ export function useReaderController() {
         telemetry
       ) {
         NativeMediaTts.clearCache();
-        void playMarkdownFromSegment(activeId, telemetry.currentSegmentIndex);
+        void playMarkdownFromSegment(activeId, replaySegIdx);
       }
 
       return rerecordOk;
@@ -1788,6 +2184,7 @@ export function useReaderController() {
       regenerateWordAudio,
       saveCustomPronunciation,
       settings.wordAudioEnabled,
+      showToast,
       telemetry
     ]
   );
@@ -1867,6 +2264,8 @@ export function useReaderController() {
     safScanning,
     safPermissionLost,
     playback,
+    auditioningVoiceId,
+    effectiveCurrentSegmentText,
     standbyListenItem,
     standbyReadItem,
     librarySubTab,
@@ -1890,9 +2289,11 @@ export function useReaderController() {
     renameFolder,
     deleteFolder,
     moveItemsToFolder,
+    renameItem,
     deleteItem,
     deleteItems,
     readClipboardText,
+    copyToClipboard,
     importAudioFile,
     playMarkdownFromSegment,
     playExternalAudio,

@@ -11,6 +11,8 @@ interface MiniPlayerProps {
   sleepTimerMode?: SleepTimerMode;
   sleepTimerRemainingMs?: number;
   palette: ThemePalette;
+  showMenuHandle?: boolean;
+  onOpenMenu?: () => void;
   onExpand: () => void;
   onTogglePlay: () => void;
   onClose: () => void;
@@ -18,13 +20,15 @@ interface MiniPlayerProps {
 
 /**
  * WeChat-Read style compact bottom-attached MiniPlayer (~56dp).
- * Rendered only on Materials tab (and in Document Workspace when playing a different item).
+ * Rendered on Materials tab and inside Document Workspace (with optional menu handle/button).
  */
 export function MiniPlayer({
   playback,
   sleepTimerMode = "off",
   sleepTimerRemainingMs = 0,
   palette,
+  showMenuHandle = false,
+  onOpenMenu,
   onExpand,
   onTogglePlay,
   onClose
@@ -82,6 +86,12 @@ export function MiniPlayer({
         />
       </View>
 
+      {showMenuHandle && (
+        <View style={styles.handleWrap}>
+          <View style={[styles.handlePill, { backgroundColor: palette.border }]} />
+        </View>
+      )}
+
       <View style={styles.row}>
         <View
           style={[
@@ -104,6 +114,20 @@ export function MiniPlayer({
             {subtitle}
           </Text>
         </View>
+
+        {onOpenMenu && (
+          <Pressable
+            onPress={(e) => {
+              e.stopPropagation();
+              onOpenMenu();
+            }}
+            hitSlop={8}
+            accessibilityLabel="阅读菜单"
+            style={[styles.menuBtn, { backgroundColor: palette.surfaceMuted }]}
+          >
+            <AppIcon name="list" size={15} color={palette.textPrimary} />
+          </Pressable>
+        )}
 
         <Pressable
           onPress={(e) => {
@@ -153,12 +177,29 @@ const styles = StyleSheet.create({
   progressFill: {
     height: 2.5
   },
+  handleWrap: {
+    alignItems: "center",
+    paddingTop: 5,
+    marginBottom: -3
+  },
+  handlePill: {
+    width: 30,
+    height: 3.5,
+    borderRadius: 2
+  },
   row: {
     height: 54,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 14,
     gap: 10
+  },
+  menuBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center"
   },
   badge: {
     width: 34,

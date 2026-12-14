@@ -11,6 +11,7 @@ import {
   TextInput,
   View
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import type { WordAudioCacheEntry } from "local-media-tts";
 
@@ -65,7 +66,11 @@ export function WordFixSheet({
   onAuditionWord,
   onFixWord
 }: WordFixSheetProps) {
-  const tokens = useMemo(() => extractEnglishTokens(sentenceText), [sentenceText]);
+  const insets = useSafeAreaInsets();
+  // Freeze sentence tokens when opening so background playback advancing to the next segment
+  // NEVER overwrites the user's in-progress typing!
+  const [frozenSentence, setFrozenSentence] = useState("");
+  const tokens = useMemo(() => extractEnglishTokens(frozenSentence), [frozenSentence]);
   const [selectedWord, setSelectedWord] = useState("");
   const [spokenPrompt, setSpokenPrompt] = useState("");
   const [saving, setSaving] = useState(false);
@@ -82,15 +87,20 @@ export function WordFixSheet({
     };
   }, []);
 
+  const wasVisibleRef = React.useRef(false);
   useEffect(() => {
-    if (!visible) return;
-    const picked = initialWord || tokens[0] || "";
-    setSelectedWord(picked);
-    const cached = wordAudioEntries.find(
-      (e) => e.word.toLowerCase() === picked.toLowerCase()
-    );
-    setSpokenPrompt(cached?.spokenPrompt || picked);
-  }, [visible, initialWord, tokens, wordAudioEntries]);
+    if (visible && !wasVisibleRef.current) {
+      setFrozenSentence(sentenceText);
+      const initialTokens = extractEnglishTokens(sentenceText);
+      const picked = initialWord || initialTokens[0] || "";
+      setSelectedWord(picked);
+      const cached = wordAudioEntries.find(
+        (e) => e.word.toLowerCase() === picked.toLowerCase()
+      );
+      setSpokenPrompt(cached?.spokenPrompt || picked);
+    }
+    wasVisibleRef.current = visible;
+  }, [visible, sentenceText, initialWord, wordAudioEntries]);
 
   const matchedEntry = useMemo(() => {
     if (!selectedWord.trim()) return null;
@@ -129,7 +139,11 @@ export function WordFixSheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.handle, { backgroundColor: palette.border }]} />

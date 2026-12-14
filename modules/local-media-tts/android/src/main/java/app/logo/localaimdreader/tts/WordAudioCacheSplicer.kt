@@ -10,8 +10,10 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -83,6 +85,13 @@ class WordAudioCacheSplicer(private val appContext: Context) {
     private val cacheVersion = AtomicInteger(1)
     private val hitCounter = AtomicInteger(0)
     private val fetchCounter = AtomicInteger(0)
+    private val consecutiveFetchFailures = AtomicInteger(0)
+    @Volatile private var fetchBackoffUntilMs: Long = 0L
+
+    private val statsLock = Any()
+    @Volatile private var statsLoadedVoice: String? = null
+    private val trackedWordCount = AtomicInteger(0)
+    private val trackedWordBytes = AtomicLong(0L)
 
     @Volatile var enabled: Boolean = true
         private set
@@ -180,7 +189,13 @@ class WordAudioCacheSplicer(private val appContext: Context) {
     fun configure(enabled: Boolean, apiKey: String, voiceId: String) {
         this.enabled = enabled
         this.configuredApiKey = apiKey.trim()
-        this.voiceId = voiceId.trim().ifEmpty { DEFAULT_VOICE_ID }
+        val nextVoice = voiceId.trim().ifEmpty { DEFAULT_VOICE_ID }
+        if (this.voiceId != nextVoice) {
+            this.voiceId = nextVoice
+            statsLoadedVoice = null
+        }
+        consecutiveFetchFailures.set(0)
+        fetchBackoffUntilMs = 0L
         cacheVersion.incrementAndGet()
     }
 
@@ -203,10 +218,23 @@ class WordAudioCacheSplicer(private val appContext: Context) {
     fun wordHitsCount(): Int = hitCounter.get()
     fun wordFetchesCount(): Int = fetchCounter.get()
 
+    private fun refreshStatsCacheIfNeeded(force: Boolean = false) {
+        val curVoice = voiceId
+        if (!force && statsLoadedVoice == curVoice) return
+        synchronized(statsLock) {
+            if (!force && statsLoadedVoice == curVoice) return
+            val files = cacheDir().listFiles { f -> f.isFile && f.name.endsWith(".wav") && f.length() > 44L }
+                ?: emptyArray()
+            trackedWordCount.set(files.size)
+            trackedWordBytes.set(files.sumOf { it.length() })
+            statsLoadedVoice = curVoice
+        }
+    }
+
+    /** O(1) cached stats safe for Android main-thread telemetry updates. */
     fun cacheStats(): Pair<Int, Long> {
-        val files = cacheDir().listFiles { f -> f.isFile && f.name.endsWith(".wav") && f.length() > 44L }
-            ?: emptyArray()
-        return files.size to files.sumOf { it.length() }
+        refreshStatsCacheIfNeeded(force = false)
+        return trackedWordCount.get() to trackedWordBytes.get()
     }
 
     fun listCachedEntries(): List<WordAudioCacheEntry> {
@@ -262,7 +290,10 @@ class WordAudioCacheSplicer(private val appContext: Context) {
                     }
                 }
         }
-        if (deleted) cacheVersion.incrementAndGet()
+        if (deleted) {
+            refreshStatsCacheIfNeeded(force = true)
+            cacheVersion.incrementAndGet()
+        }
         return deleted
     }
 
@@ -273,6 +304,11 @@ class WordAudioCacheSplicer(private val appContext: Context) {
         synchronized(metaLock) {
             promptMetaCache.clear()
             metaFile().delete()
+        }
+        synchronized(statsLock) {
+            trackedWordCount.set(0)
+            trackedWordBytes.set(0L)
+            statsLoadedVoice = voiceId
         }
         cacheVersion.incrementAndGet()
         return removed
@@ -297,6 +333,7 @@ class WordAudioCacheSplicer(private val appContext: Context) {
         val dest = File(dir, "$key.wav")
         fetchDeepSeekWordWav(targetPrompt, apiKey, dest)
         recordPromptMeta(dest.name, targetPrompt)
+        refreshStatsCacheIfNeeded(force = true)
         cacheVersion.incrementAndGet()
         return WordAudioCacheEntry(
             word = key,
@@ -433,8 +470,9 @@ class WordAudioCacheSplicer(private val appContext: Context) {
         val dir = cacheDir()
         val apiKey = effectiveApiKey()
 
-        // Step 0: Concurrently pre-fetch missing English word WAVs
-        if (enabled && apiKey.isNotEmpty()) {
+        // Step 0: Concurrently pre-fetch missing English word WAVs (bounded timeout + circuit breaker)
+        val nowMs = System.currentTimeMillis()
+        if (enabled && apiKey.isNotEmpty() && nowMs >= fetchBackoffUntilMs) {
             val distinctUncached = parts
                 .filterIsInstance<SplicePart.EnglishWord>()
                 .distinctBy { it.cacheKey }
@@ -446,9 +484,9 @@ class WordAudioCacheSplicer(private val appContext: Context) {
             if (distinctUncached.isNotEmpty() && !cancelled.get()) {
                 val tasks = distinctUncached.map { w ->
                     Callable {
-                        if (cancelled.get()) return@Callable
+                        if (cancelled.get()) return@Callable false
                         val target = File(dir, "${w.cacheKey}.wav")
-                        if (target.exists() && target.length() > 44L) return@Callable
+                        if (target.exists() && target.length() > 44L) return@Callable true
                         val tmp = File(dir, "${w.cacheKey}.${System.nanoTime()}.part")
                         runCatching {
                             fetchDeepSeekWordWav(w.promptText, apiKey, tmp)
@@ -458,18 +496,42 @@ class WordAudioCacheSplicer(private val appContext: Context) {
                                     tmp.delete()
                                 }
                                 recordPromptMeta(target.name, w.promptText)
+                                trackedWordCount.incrementAndGet()
+                                trackedWordBytes.addAndGet(target.length())
                                 fetchCounter.incrementAndGet()
+                                consecutiveFetchFailures.set(0)
+                                true
+                            } else {
+                                tmp.delete()
+                                false
                             }
                         }.onFailure { e ->
                             tmp.delete()
-                            Log.w(TAG, "DeepSeek word fetch failed for '${w.displayWord}': ${e.message}")
-                        }
+                            val fails = consecutiveFetchFailures.incrementAndGet()
+                            if (fails >= 3) {
+                                fetchBackoffUntilMs = System.currentTimeMillis() + 45_000L
+                            }
+                            Log.w(TAG, "DeepSeek word fetch failed for '${w.displayWord}' (fails=$fails): ${e.message}")
+                        }.getOrDefault(false)
                     }
                 }
+                val deadlineMs = System.currentTimeMillis() + 5_500L
                 val futures = tasks.map { fetchExecutor.submit(it) }
                 for (f in futures) {
-                    if (cancelled.get()) break
-                    runCatching { f.get() }
+                    if (cancelled.get()) {
+                        f.cancel(true)
+                        continue
+                    }
+                    val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
+                    runCatching {
+                        f.get(remaining, TimeUnit.MILLISECONDS)
+                    }.onFailure {
+                        f.cancel(true)
+                        val fails = consecutiveFetchFailures.incrementAndGet()
+                        if (fails >= 3) {
+                            fetchBackoffUntilMs = System.currentTimeMillis() + 45_000L
+                        }
+                    }
                 }
             }
         }
@@ -689,40 +751,44 @@ class WordAudioCacheSplicer(private val appContext: Context) {
         val url = URL(TTS_ENDPOINT)
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 10_000
-            readTimeout = 20_000
+            connectTimeout = 3_500
+            readTimeout = 5_000
             doOutput = true
             setRequestProperty("Authorization", "Bearer $apiKey")
             setRequestProperty("Content-Type", "application/json")
         }
-        val payload = JSONObject().apply {
-            put("text", promptText)
-            put("voice_id", voiceId)
-            put("format", "wav")
-            put("filter_markdown", false)
-        }.toString()
-        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val err = conn.errorStream?.bufferedReader()?.readText()?.take(180) ?: "HTTP $code"
-            error("HTTP $code: $err")
+        try {
+            val payload = JSONObject().apply {
+                put("text", promptText)
+                put("voice_id", voiceId)
+                put("format", "wav")
+                put("filter_markdown", false)
+            }.toString()
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = conn.errorStream?.bufferedReader()?.readText()?.take(180) ?: "HTTP $code"
+                error("HTTP $code: $err")
+            }
+            val wavBytes = conn.inputStream.use { it.readBytes() }
+            if (wavBytes.size <= 44) error("空音频 (${wavBytes.size} B)")
+            // Patch streaming 0xFFFFFFFF RIFF/data sizes so ExoPlayer & readers parse duration cleanly
+            if (wavBytes[0] == 'R'.code.toByte() && wavBytes[1] == 'I'.code.toByte()) {
+                val riffSize = wavBytes.size - 8
+                wavBytes[4] = (riffSize and 0xFF).toByte()
+                wavBytes[5] = ((riffSize shr 8) and 0xFF).toByte()
+                wavBytes[6] = ((riffSize shr 16) and 0xFF).toByte()
+                wavBytes[7] = ((riffSize shr 24) and 0xFF).toByte()
+                val dataSize = wavBytes.size - 44
+                wavBytes[40] = (dataSize and 0xFF).toByte()
+                wavBytes[41] = ((dataSize shr 8) and 0xFF).toByte()
+                wavBytes[42] = ((dataSize shr 16) and 0xFF).toByte()
+                wavBytes[43] = ((dataSize shr 24) and 0xFF).toByte()
+            }
+            destFile.writeBytes(wavBytes)
+        } finally {
+            conn.disconnect()
         }
-        val wavBytes = conn.inputStream.use { it.readBytes() }
-        if (wavBytes.size <= 44) error("空音频 (${wavBytes.size} B)")
-        // Patch streaming 0xFFFFFFFF RIFF/data sizes so ExoPlayer & readers parse duration cleanly
-        if (wavBytes[0] == 'R'.code.toByte() && wavBytes[1] == 'I'.code.toByte()) {
-            val riffSize = wavBytes.size - 8
-            wavBytes[4] = (riffSize and 0xFF).toByte()
-            wavBytes[5] = ((riffSize shr 8) and 0xFF).toByte()
-            wavBytes[6] = ((riffSize shr 16) and 0xFF).toByte()
-            wavBytes[7] = ((riffSize shr 24) and 0xFF).toByte()
-            val dataSize = wavBytes.size - 44
-            wavBytes[40] = (dataSize and 0xFF).toByte()
-            wavBytes[41] = ((dataSize shr 8) and 0xFF).toByte()
-            wavBytes[42] = ((dataSize shr 16) and 0xFF).toByte()
-            wavBytes[43] = ((dataSize shr 24) and 0xFF).toByte()
-        }
-        destFile.writeBytes(wavBytes)
     }
 
     private fun readWavAsFloat24k(file: File): FloatArray {

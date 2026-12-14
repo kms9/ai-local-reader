@@ -3,6 +3,7 @@ import {
   buildTwentyThousandCharSample,
   DEFAULT_SANITIZATION_POLICY,
   extractTitleFromMarkdown,
+  normalizePastedMarkdown,
   parseMarkdownToSpeechDocument
 } from "./index";
 
@@ -77,5 +78,46 @@ describe("parseMarkdownToSpeechDocument", () => {
     expect(spoken).toContain("app logo localaimdreader");
     expect(spoken).toContain("Fp 32");
     expect(spoken).toContain("my note 01 test v 2 final md");
+  });
+
+  it("recovers single-newline paragraphs, tables without blank lines, and list exits with exact offsets", () => {
+    const raw = [
+      "第一段内容结束。",
+      "第二段直接单换行开头：",
+      " * 列表项一",
+      "   * 子项一",
+      "二、紧跟列表的标题行",
+      "| 列A | 列B |",
+      "|---|---|",
+      "| 值1 | 值2 |",
+      "紧跟表格的正文。",
+      "> 引用流程图 ──(提取)──▶ 输出",
+      "紧跟引用的总结段。"
+    ].join("\n");
+
+    const doc = parseMarkdownToSpeechDocument("doc-loose", raw);
+    // Verify every segment slices back to the exact original UTF-16 range
+    for (const seg of doc.segments) {
+      expect(raw.slice(seg.sourceStart, seg.sourceEnd)).toBe(seg.rawMarkdown);
+    }
+
+    const kinds = doc.segments.map((s) => s.kind);
+    expect(kinds).toEqual([
+      "paragraph",
+      "paragraph",
+      "list",
+      "paragraph",
+      "table",
+      "paragraph",
+      "blockquote",
+      "paragraph"
+    ]);
+    expect(doc.segments[2]?.spokenText).toContain("列表项一。 子项一");
+    expect(doc.segments[4]?.spokenText).toContain("列A为值1");
+    expect(doc.segments[6]?.spokenText).toContain("到 输出");
+
+    const normalized = normalizePastedMarkdown(raw);
+    expect(normalized).toContain("第一段内容结束。\n\n第二段直接单换行开头：");
+    expect(normalized).toContain("二、紧跟列表的标题行\n\n| 列A | 列B |");
   });
 });

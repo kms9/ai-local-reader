@@ -1,6 +1,7 @@
 package app.logo.localaimdreader.saf
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.text.Html
 import android.util.Log
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -47,8 +49,27 @@ class LocalSafFsModule : Module() {
                     ?: return@runCatching ""
                 val clip = cm.primaryClip ?: return@runCatching ""
                 if (clip.itemCount <= 0) return@runCatching ""
-                clip.getItemAt(0).coerceToText(ctx)?.toString() ?: ""
+                val item = clip.getItemAt(0)
+                val rawText = normalizeClipboardNewlines(
+                    item.text?.toString() ?: item.coerceToText(ctx)?.toString() ?: ""
+                )
+                val htmlText = item.htmlText
+                if (!htmlText.isNullOrBlank() && shouldPreferHtmlExtraction(rawText, htmlText)) {
+                    val extracted = extractTextPreservingLineBreaksFromHtml(htmlText)
+                    if (extracted.isNotBlank()) return@runCatching extracted
+                }
+                rawText
             }.getOrDefault("")
+        }
+
+        Function("writeClipboardText") { text: String ->
+            runCatching {
+                val ctx = appContext.reactContext ?: return@runCatching false
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    ?: return@runCatching false
+                cm.setPrimaryClip(ClipData.newPlainText("Local AI MD Reader", text))
+                true
+            }.getOrDefault(false)
         }
 
         OnActivityResult { _, payload ->
@@ -683,5 +704,34 @@ class LocalSafFsModule : Module() {
         }
 
         throw IllegalStateException("SAF 写入失败 ($docUri): ${lastError?.message ?: "unknown"}", lastError)
+    }
+
+    private fun normalizeClipboardNewlines(input: String): String {
+        if (input.isEmpty()) return ""
+        return input
+            .replace("\r\n", "\n")
+            .replace('\r', '\n')
+            .replace('\u2028', '\n')
+            .replace('\u2029', '\n')
+            .replace('\u00A0', ' ')
+            .removePrefix("\uFEFF")
+    }
+
+    private fun shouldPreferHtmlExtraction(rawText: String, htmlText: String): Boolean {
+        if (rawText.isBlank()) return true
+        if (rawText.contains('\n')) return false
+        return Regex("<(?:p|br|div|li|h[1-6]|tr)\\b", RegexOption.IGNORE_CASE).containsMatchIn(htmlText)
+    }
+
+    private fun extractTextPreservingLineBreaksFromHtml(html: String): String {
+        val prepared = html
+            .replace(Regex("(?i)<li\\b[^>]*>"), "<br/>- ")
+            .replace(Regex("(?i)</tr>"), "<br/>")
+            .replace(Regex("(?i)</div>"), "<br/>")
+        val spanned = Html.fromHtml(prepared, Html.FROM_HTML_MODE_COMPACT)
+        return normalizeClipboardNewlines(spanned.toString())
+            .replace(Regex("[ \\t]+\\n"), "\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
     }
 }

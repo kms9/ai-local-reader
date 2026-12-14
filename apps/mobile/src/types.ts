@@ -77,6 +77,7 @@ export interface SaveDocumentResult {
   ok: boolean;
   conflict?: boolean;
   externalLastModifiedMs?: number;
+  promotedItemId?: string;
   error?: string;
 }
 

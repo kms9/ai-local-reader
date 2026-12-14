@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   BackHandler,
   Pressable,
   StyleSheet,
@@ -37,6 +36,13 @@ function ReaderShell() {
   const workspaceDirtyRef = useRef(false);
   const workspaceModeRef = useRef<WorkspaceMode>("read");
   const lastBackPressRef = useRef(0);
+  const lastLightThemeRef = useRef<"light" | "paper">("light");
+
+  useEffect(() => {
+    if (ctrl.settings.readingTheme === "light" || ctrl.settings.readingTheme === "paper") {
+      lastLightThemeRef.current = ctrl.settings.readingTheme;
+    }
+  }, [ctrl.settings.readingTheme]);
 
   // Initialize directory browser path when root changes
   useEffect(() => {
@@ -185,23 +191,13 @@ function ReaderShell() {
         return true;
       }
       if (overlay.type === "workspace") {
-        if (workspaceModeRef.current === "edit" && workspaceDirtyRef.current) {
-          Alert.alert("未保存的修改", "当前笔记有未保存内容，确定直接退出吗？", [
-            { text: "继续编辑", style: "cancel" },
-            {
-              text: "放弃并返回",
-              style: "destructive",
-              onPress: () => {
-                workspaceDirtyRef.current = false;
-                exitWorkspace();
-              }
-            }
-          ]);
-          return true;
+        // Edit mode owns its own BackHandler (returns to reading mode or offers 3-option save/discard Alert)
+        if (workspaceModeRef.current === "edit") {
+          return false;
         }
         // In pure reading mode, first edge-swipe Back reveals the reading menu;
         // second Back (or tapping top-left "<") exits back to 资料 / 听.
-        if (workspaceModeRef.current !== "edit" && !workspaceMenuOpen) {
+        if (!workspaceMenuOpen) {
           setWorkspaceMenuOpen(true);
           return true;
         }
@@ -375,7 +371,21 @@ function ReaderShell() {
           onReadProgressChange={(idx, total) =>
             ctrl.updateReadProgress(workspaceItem.id, idx, total)
           }
-          onSave={(content, force) => ctrl.saveDocument(workspaceItem.id, content, force)}
+          onSave={async (content, force, afterMode) => {
+            const res = await ctrl.saveDocument(workspaceItem.id, content, force);
+            if (res.ok && res.promotedItemId) {
+              setOverlay((prev) =>
+                prev.type === "workspace"
+                  ? {
+                      ...prev,
+                      itemId: res.promotedItemId!,
+                      initialMode: afterMode ?? workspaceModeRef.current
+                    }
+                  : prev
+              );
+            }
+            return res;
+          }}
           onSaveAsCopy={async (content) => {
             const copy = await ctrl.createDocumentFromText(
               content,
@@ -394,6 +404,7 @@ function ReaderShell() {
             }
           }}
           onReadClipboard={ctrl.readClipboardText}
+          onCopyText={ctrl.copyToClipboard}
           onPlayFromSegment={(segIdx, content) =>
             ctrl.jumpToSegment(workspaceItem.id, segIdx, content)
           }
@@ -423,7 +434,7 @@ function ReaderShell() {
           standbyItem={ctrl.standbyListenItem}
           standbySegmentText={standbyPreview.text}
           standbyHeading={standbyPreview.heading}
-          currentSegmentText={ctrl.telemetry?.currentSegmentText ?? ""}
+          currentSegmentText={ctrl.effectiveCurrentSegmentText}
           totalChars={
             ctrl.telemetry?.totalChars ??
             playerFocusItem?.charCount ??
@@ -432,6 +443,7 @@ function ReaderShell() {
           }
           toc={playerFocusSpeechDoc?.headings ?? []}
           activeVoiceId={ctrl.settings.activeVoiceId}
+          auditioningVoiceId={ctrl.auditioningVoiceId}
           sleepTimerMode={ctrl.telemetry?.sleepTimerMode ?? "off"}
           sleepTimerRemainingMs={ctrl.telemetry?.sleepTimerRemainingMs ?? 0}
           lastSleepTimerMinutes={ctrl.settings.lastSleepTimerMinutes}
@@ -470,10 +482,13 @@ function ReaderShell() {
           onSetSleepTimer={ctrl.setSleepTimer}
           onToggleSubtitle={ctrl.togglePureListenSubtitle}
           onToggleTheme={() =>
-            ctrl.setReadingTheme(ctrl.settings.readingTheme === "dark" ? "light" : "dark")
+            ctrl.setReadingTheme(
+              ctrl.settings.readingTheme === "dark" ? lastLightThemeRef.current : "dark"
+            )
           }
           onAuditionWord={ctrl.auditionWordAudio}
           onFixWord={ctrl.fixWordPronunciation}
+          onCopyText={ctrl.copyToClipboard}
         />
       ) : (
         <View style={styles.mainShell}>
@@ -511,6 +526,7 @@ function ReaderShell() {
                 }
                 onImportAudio={() => void handleImportAudio()}
                 onTogglePinItems={ctrl.togglePinItems}
+                onRenameItem={(id, newTitle) => ctrl.renameItem(id, newTitle)}
                 onDeleteItem={(id) => void ctrl.deleteItem(id)}
                 onBatchDeleteItems={ctrl.deleteItems}
               />
@@ -525,6 +541,7 @@ function ReaderShell() {
                 safBound={Boolean(ctrl.safTreeUri)}
                 safRootName={ctrl.safRootName}
                 selfCheckText={ctrl.selfCheckText}
+                auditioningVoiceId={ctrl.auditioningVoiceId}
                 palette={palette}
                 onSelectVoice={ctrl.selectVoice}
                 onPreviewVoice={(txt, vid) => void ctrl.previewVoice(txt, vid)}

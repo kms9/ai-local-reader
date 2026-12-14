@@ -8,6 +8,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -115,11 +116,17 @@ data class TelemetryState(
  */
 class SlidingWindowTtsCoordinator(
     context: Context,
-    private val maxPrefetchAhead: Int = 6
+    private val maxPrefetchAhead: Int = 4,
+    private val maxKeepBehind: Int = 4
 ) {
     companion object {
         private const val TAG = "SlidingWindowTts"
     }
+
+    private data class QueuedMediaEntry(
+        val chunkIdx: Int,
+        val fileName: String
+    )
 
     private val appCtx = context.applicationContext
     private val modelsDir: File = run {
@@ -147,6 +154,7 @@ class SlidingWindowTtsCoordinator(
             true
         )
         .setHandleAudioBecomingNoisy(true)
+        .setWakeMode(C.WAKE_MODE_LOCAL)
         .build()
 
     @Volatile private var sleepTimerMode: String = "off"
@@ -178,7 +186,8 @@ class SlidingWindowTtsCoordinator(
     private var currentTitle: String = "Local AI MD Reader"
     private var segments: List<TextSegment> = emptyList()
     private var reportedTotalSegments: Int = 0
-    private var windowStartIndex: Int = 0
+    private val queuedItems = ArrayList<QueuedMediaEntry>(16)
+    @Volatile private var queuedAheadCount: Int = 0
     @Volatile private var currentPlayingChunkIndex: Int = 0
     private var allSegmentsQueued: Boolean = false
     private var waitingForNextSegment: Boolean = false
@@ -203,22 +212,23 @@ class SlidingWindowTtsCoordinator(
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (activeMode != "tts") return
                 val playerIdx = exoPlayer.currentMediaItemIndex
-                if (playerIdx >= 0) {
-                    val chunkIdx = windowStartIndex + playerIdx
-                    val prevDomain = segments.getOrNull(currentPlayingChunkIndex)?.domainIndex ?: -1
-                    val nextDomain = segments.getOrNull(chunkIdx)?.domainIndex ?: -1
-                    currentPlayingChunkIndex = chunkIdx
-                    windowWakeSignal.trySend(Unit)
-                    updateCurrentSegmentUi(chunkIdx)
+                val entry = queuedItems.getOrNull(playerIdx) ?: return
+                val chunkIdx = entry.chunkIdx
+                val prevDomain = segments.getOrNull(currentPlayingChunkIndex)?.domainIndex ?: -1
+                val nextDomain = segments.getOrNull(chunkIdx)?.domainIndex ?: -1
+                currentPlayingChunkIndex = chunkIdx
+                evictPlayedItemsIfNeeded()
+                val ahead = recomputeQueuedAhead()
+                windowWakeSignal.trySend(Unit)
+                updateCurrentSegmentUi(chunkIdx, ahead)
 
-                    // Stop cleanly at end of current segment if sleep timer is set to "end_of_segment"
-                    if (
-                        sleepTimerMode == "end_of_segment" &&
-                        reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
-                        nextDomain != prevDomain
-                    ) {
-                        triggerSleepPause(resetSeekToZero = true)
-                    }
+                // Stop cleanly at end of current segment if sleep timer is set to "end_of_segment"
+                if (
+                    sleepTimerMode == "end_of_segment" &&
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                    nextDomain != prevDomain
+                ) {
+                    triggerSleepPause(resetSeekToZero = true)
                 }
             }
 
@@ -272,9 +282,11 @@ class SlidingWindowTtsCoordinator(
                     Player.STATE_ENDED -> {
                         if (allSegmentsQueued) {
                             if (sleepTimerMode == "end_of_segment") cancelSleepTimer()
+                            queuedAheadCount = 0
                             _state.update { it.copy(status = "COMPLETED", bufferedAheadSegments = 0) }
                         } else if (!userPaused) {
                             waitingForNextSegment = true
+                            queuedAheadCount = 0
                             _state.update { it.copy(status = "BUFFERING", bufferedAheadSegments = 0) }
                             windowWakeSignal.trySend(Unit)
                         }
@@ -288,6 +300,38 @@ class SlidingWindowTtsCoordinator(
                 if (exoPlayer.playbackState == Player.STATE_READY) {
                     val status = if (isPlaying) "PLAYING" else "PAUSED"
                     _state.update { it.copy(status = status) }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.e(TAG, "ExoPlayer error in mode=$activeMode: ${error.errorCodeName} ${error.message}", error)
+                if (activeMode == "tts") {
+                    val nextPlayerIdx = exoPlayer.currentMediaItemIndex + 1
+                    if (nextPlayerIdx in 0 until exoPlayer.mediaItemCount) {
+                        exoPlayer.seekTo(nextPlayerIdx, 0L)
+                        exoPlayer.prepare()
+                        if (!userPaused) {
+                            exoPlayer.playWhenReady = true
+                            exoPlayer.play()
+                        }
+                        recomputeQueuedAhead()
+                        windowWakeSignal.trySend(Unit)
+                        return
+                    }
+                    if (!allSegmentsQueued && !userPaused) {
+                        waitingForNextSegment = true
+                        queuedAheadCount = 0
+                        _state.update { it.copy(status = "BUFFERING", bufferedAheadSegments = 0) }
+                        windowWakeSignal.trySend(Unit)
+                        return
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        status = "ERROR",
+                        bufferedAheadSegments = 0,
+                        errorMessage = error.localizedMessage ?: error.errorCodeName
+                    )
                 }
             }
         })
@@ -473,9 +517,9 @@ class SlidingWindowTtsCoordinator(
             val isFirstOverall = expanded.isEmpty()
             val subChunks = SegmentChunker.chunk(
                 rawText = cleaned,
-                firstSegmentMaxChars = if (isFirstOverall) 34 else 90,
-                regularMaxChars = 90,
-                hardMaxChars = 125
+                firstSegmentMaxChars = if (isFirstOverall) 32 else 68,
+                regularMaxChars = 68,
+                hardMaxChars = 96
             )
             for (sc in subChunks) {
                 expanded.add(
@@ -638,11 +682,28 @@ class SlidingWindowTtsCoordinator(
         } else if (exoPlayer.mediaItemCount > 0) {
             userPaused = false
             if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.seekTo(0, 0L)
-                exoPlayer.prepare()
+                if (activeMode == "tts" && !allSegmentsQueued) {
+                    val nextIdx = (exoPlayer.currentMediaItemIndex + 1).coerceAtMost(exoPlayer.mediaItemCount - 1)
+                    if (nextIdx > exoPlayer.currentMediaItemIndex) {
+                        exoPlayer.seekTo(nextIdx, 0L)
+                        exoPlayer.prepare()
+                        waitingForNextSegment = false
+                    } else {
+                        waitingForNextSegment = true
+                        queuedAheadCount = 0
+                        _state.update { it.copy(status = "BUFFERING", bufferedAheadSegments = 0) }
+                        windowWakeSignal.trySend(Unit)
+                        return
+                    }
+                } else {
+                    exoPlayer.seekTo(0, 0L)
+                    exoPlayer.prepare()
+                }
             }
             exoPlayer.playWhenReady = true
             exoPlayer.play()
+            recomputeQueuedAhead()
+            windowWakeSignal.trySend(Unit)
             _state.update { it.copy(status = "PLAYING") }
         }
     }
@@ -775,7 +836,7 @@ class SlidingWindowTtsCoordinator(
 
     private fun jumpToChunkIndex(targetChunkIdx: Int) {
         val clamped = targetChunkIdx.coerceIn(0, segments.lastIndex)
-        val playerIdx = clamped - windowStartIndex
+        val playerIdx = queuedItems.indexOfFirst { it.chunkIdx == clamped }
         if (playerIdx in 0 until exoPlayer.mediaItemCount) {
             userPaused = false
             exoPlayer.seekTo(playerIdx, 0L)
@@ -785,8 +846,10 @@ class SlidingWindowTtsCoordinator(
             }
             exoPlayer.play()
             currentPlayingChunkIndex = clamped
+            evictPlayedItemsIfNeeded()
+            val ahead = recomputeQueuedAhead()
             windowWakeSignal.trySend(Unit)
-            updateCurrentSegmentUi(clamped)
+            updateCurrentSegmentUi(clamped, ahead)
             return
         }
 
@@ -831,7 +894,8 @@ class SlidingWindowTtsCoordinator(
         playbackSpeed: Float,
         nativeSpeedMode: Boolean
     ) {
-        windowStartIndex = startChunkIdx
+        queuedItems.clear()
+        queuedAheadCount = 0
         currentPlayingChunkIndex = startChunkIdx
         allSegmentsQueued = false
         waitingForNextSegment = false
@@ -908,7 +972,7 @@ class SlidingWindowTtsCoordinator(
 
                 var nextIdx = startChunkIdx
                 while (nextIdx < segments.size && !cancelFlag.get()) {
-                    while ((nextIdx - currentPlayingChunkIndex) >= maxPrefetchAhead && !cancelFlag.get()) {
+                    while (queuedAheadCount >= maxPrefetchAhead && !cancelFlag.get()) {
                         windowWakeSignal.receive()
                     }
                     if (cancelFlag.get()) break
@@ -968,7 +1032,11 @@ class SlidingWindowTtsCoordinator(
             .setMediaMetadata(metadata)
             .build()
 
-        val wasWaitingEnded = waitingForNextSegment || exoPlayer.playbackState == Player.STATE_ENDED
+        val wasWaitingEnded =
+            waitingForNextSegment ||
+                exoPlayer.playbackState == Player.STATE_ENDED ||
+                (playbackStartedForWindow && exoPlayer.playbackState == Player.STATE_IDLE)
+        queuedItems.add(QueuedMediaEntry(chunkIdx = chunkIndex, fileName = res.wavFile.name))
         exoPlayer.addMediaItem(item)
 
         if (!playbackStartedForWindow) {
@@ -1000,7 +1068,7 @@ class SlidingWindowTtsCoordinator(
             totalSynthElapsedMs.toFloat() / totalSynthAudioMs.toFloat()
         } else 0f
 
-        val ahead = ((windowStartIndex + exoPlayer.mediaItemCount - 1) - currentPlayingChunkIndex).coerceAtLeast(0)
+        val ahead = recomputeQueuedAhead()
         val (wcCount, wcBytes) = engine.wordSplicer.cacheStats()
         _state.update { cur ->
             cur.copy(
@@ -1025,8 +1093,30 @@ class SlidingWindowTtsCoordinator(
         }
     }
 
-    private fun updateCurrentSegmentUi(chunkIdx: Int) {
-        val ahead = ((windowStartIndex + exoPlayer.mediaItemCount - 1) - chunkIdx).coerceAtLeast(0)
+    private fun recomputeQueuedAhead(): Int {
+        val ahead = if (queuedItems.isEmpty() || exoPlayer.playbackState == Player.STATE_ENDED) {
+            0
+        } else {
+            val curIdx = exoPlayer.currentMediaItemIndex.coerceIn(0, queuedItems.lastIndex)
+            (queuedItems.size - 1 - curIdx).coerceAtLeast(0)
+        }
+        queuedAheadCount = ahead
+        return ahead
+    }
+
+    private fun evictPlayedItemsIfNeeded() {
+        val curIdx = exoPlayer.currentMediaItemIndex
+        if (curIdx <= maxKeepBehind || queuedItems.size <= maxKeepBehind + 1) return
+        val evictCount = (curIdx - maxKeepBehind).coerceAtMost(queuedItems.size - 1)
+        if (evictCount <= 0) return
+        for (i in 0 until evictCount) {
+            wavCache.unprotect(queuedItems[i].fileName)
+        }
+        queuedItems.subList(0, evictCount).clear()
+        exoPlayer.removeMediaItems(0, evictCount)
+    }
+
+    private fun updateCurrentSegmentUi(chunkIdx: Int, ahead: Int) {
         val seg = segments.getOrNull(chunkIdx)
         val domainIdx = seg?.domainIndex ?: chunkIdx
         val txt = seg?.text ?: ""
@@ -1049,6 +1139,9 @@ class SlidingWindowTtsCoordinator(
 
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
+        queuedItems.clear()
+        queuedAheadCount = 0
+        wavCache.clearProtection()
         allSegmentsQueued = false
         waitingForNextSegment = false
         userPaused = false

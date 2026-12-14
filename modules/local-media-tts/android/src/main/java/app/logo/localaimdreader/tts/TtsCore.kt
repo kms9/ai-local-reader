@@ -17,6 +17,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 
 data class TextSegment(
@@ -29,18 +30,19 @@ data class TextSegment(
 
 object SegmentChunker {
     private val strongBreaks = setOf('。', '！', '？', '!', '?', '\n')
-    private val weakBreaks = setOf('，', '；', '：', '、', ',', ';', ':')
+    private val semiBreaks = setOf('；', ';')
+    private val weakBreaks = setOf('，', '：', '、', ',', ':')
 
     fun chunk(
         rawText: String,
-        firstSegmentMaxChars: Int = 34,
-        regularMaxChars: Int = 90,
-        hardMaxChars: Int = 125
+        firstSegmentMaxChars: Int = 32,
+        regularMaxChars: Int = 68,
+        hardMaxChars: Int = 96
     ): List<TextSegment> {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return emptyList()
 
-        val result = ArrayList<TextSegment>(maxOf(8, trimmed.length / 80))
+        val result = ArrayList<TextSegment>(maxOf(8, trimmed.length / 60))
         val len = trimmed.length
         var pos = 0
 
@@ -50,7 +52,7 @@ object SegmentChunker {
 
             val isFirst = result.isEmpty()
             val targetMax = if (isFirst) firstSegmentMaxChars else regularMaxChars
-            val hardMax = if (isFirst) firstSegmentMaxChars + 18 else hardMaxChars
+            val hardMax = if (isFirst) firstSegmentMaxChars + 16 else hardMaxChars
 
             val end = findBestCut(trimmed, pos, targetMax, hardMax, preferWeakForFirst = isFirst)
             val slice = trimmed.substring(pos, end).trim()
@@ -74,9 +76,10 @@ object SegmentChunker {
 
         val searchLimit = minOf(len, start + hardMax)
         val softLimit = minOf(len, start + targetMax)
-        val minLen = if (preferWeakForFirst) 12 else 30
+        val minLen = if (preferWeakForFirst) 12 else 22
 
         var lastStrong = -1
+        var lastSemi = -1
         var lastWeak = -1
         var lastSpace = -1
 
@@ -90,6 +93,11 @@ object SegmentChunker {
                     lastStrong = i + 1
                     if (dist >= targetMax * 2 / 3) return lastStrong
                 }
+            } else if (c in semiBreaks) {
+                if (dist >= minLen) {
+                    lastSemi = i + 1
+                    if (preferWeakForFirst && dist >= 16) return lastSemi
+                }
             } else if (c in weakBreaks) {
                 if (dist >= minLen) {
                     lastWeak = i + 1
@@ -99,10 +107,14 @@ object SegmentChunker {
                 if (dist >= minLen) lastSpace = i + 1
             }
 
-            if (i + 1 >= softLimit && lastStrong != -1) return lastStrong
+            if (i + 1 >= softLimit) {
+                if (lastStrong != -1) return lastStrong
+                if (lastSemi != -1) return lastSemi
+            }
         }
 
         if (lastStrong != -1) return lastStrong
+        if (lastSemi != -1) return lastSemi
         if (lastWeak != -1) return lastWeak
         if (lastSpace != -1) return lastSpace
         return minOf(len, start + targetMax)
@@ -189,9 +201,29 @@ class EphemeralWavCache(
     private val cacheDir = File(baseDir, "ephemeral_wav_cache").apply { mkdirs() }
     private val tmpDir = File(baseDir, "tmp").apply { mkdirs() }
     private val protectedFiles = ConcurrentHashMap.newKeySet<String>()
+    private val trackedSizes = ConcurrentHashMap<String, Long>()
+    private val cachedTotalBytes = AtomicLong(0L)
+    @Volatile private var sizeIndexInitialized = false
 
     init {
         cleanupOrphanTmpFiles()
+    }
+
+    private fun ensureSizeIndexInitialized() {
+        if (sizeIndexInitialized) return
+        synchronized(this) {
+            if (sizeIndexInitialized) return
+            var total = 0L
+            cacheDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".wav")) {
+                    val len = f.length()
+                    trackedSizes[f.name] = len
+                    total += len
+                }
+            }
+            cachedTotalBytes.set(total)
+            sizeIndexInitialized = true
+        }
     }
 
     fun cleanupOrphanTmpFiles() {
@@ -213,6 +245,7 @@ class EphemeralWavCache(
     }
 
     fun getCachedFile(key: String): File? {
+        ensureSizeIndexInitialized()
         val file = File(cacheDir, "$key.wav")
         if (WavWriter.isValidWav(file)) {
             file.setLastModified(System.currentTimeMillis())
@@ -224,6 +257,7 @@ class EphemeralWavCache(
     fun createTempPartFile(): File = File(tmpDir, "${UUID.randomUUID()}.part")
 
     fun commitAtomically(tmpPartFile: File, key: String): File {
+        ensureSizeIndexInitialized()
         require(WavWriter.isValidWav(tmpPartFile)) { "Invalid WAV tmp file" }
         val target = File(cacheDir, "$key.wav")
         if (target.exists() && WavWriter.isValidWav(target)) {
@@ -231,13 +265,23 @@ class EphemeralWavCache(
             target.setLastModified(System.currentTimeMillis())
             return target
         }
-        if (target.exists()) target.delete()
+        if (target.exists()) {
+            val oldLen = trackedSizes.remove(target.name) ?: target.length()
+            if (target.delete()) {
+                cachedTotalBytes.addAndGet(-oldLen)
+            }
+        }
         if (!tmpPartFile.renameTo(target)) {
             tmpPartFile.copyTo(target, overwrite = true)
             tmpPartFile.delete()
         }
         target.setLastModified(System.currentTimeMillis())
-        evictIfNeeded()
+        val newLen = target.length()
+        val prevLen = trackedSizes.put(target.name, newLen) ?: 0L
+        cachedTotalBytes.addAndGet(newLen - prevLen)
+        if (cachedTotalBytes.get() > maxBytes) {
+            evictIfNeeded()
+        }
         return target
     }
 
@@ -245,28 +289,47 @@ class EphemeralWavCache(
         protectedFiles.add(file.name)
     }
 
+    fun unprotect(fileName: String) {
+        protectedFiles.remove(fileName)
+    }
+
     fun clearProtection() {
         protectedFiles.clear()
     }
 
-    fun totalSizeBytes(): Long = cacheDir.listFiles()?.sumOf { it.length() } ?: 0L
+    /** O(1) lock-free size lookup safe for Android main-thread telemetry. */
+    fun totalSizeBytes(): Long {
+        if (!sizeIndexInitialized) ensureSizeIndexInitialized()
+        return cachedTotalBytes.get().coerceAtLeast(0L)
+    }
 
     fun clearAll() {
         cacheDir.listFiles()?.forEach { it.delete() }
+        trackedSizes.clear()
+        cachedTotalBytes.set(0L)
+        sizeIndexInitialized = true
+        protectedFiles.clear()
         cleanupOrphanTmpFiles()
     }
 
     private fun evictIfNeeded() {
         val files = cacheDir.listFiles()?.filter { it.isFile && it.name.endsWith(".wav") } ?: return
         var total = files.sumOf { it.length() }
-        if (total <= maxBytes) return
+        if (total <= maxBytes) {
+            cachedTotalBytes.set(total)
+            return
+        }
 
         for (file in files.sortedBy { it.lastModified() }) {
             if (total <= maxBytes * 85 / 100) break
             if (file.name in protectedFiles) continue
             val len = file.length()
-            if (file.delete()) total -= len
+            if (file.delete()) {
+                trackedSizes.remove(file.name)
+                total -= len
+            }
         }
+        cachedTotalBytes.set(total.coerceAtLeast(0L))
     }
 }
 

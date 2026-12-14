@@ -73,6 +73,7 @@ export interface SafSeedResult {
 interface LocalSafFsNativeModule {
   ping(): string;
   readClipboardText(): string;
+  writeClipboardText(text: string): boolean;
   pickRootDirectory(): Promise<PickedDirectoryResult | null>;
   pickAudioFile(): Promise<PickedAudioResult | null>;
   hasPersistedPermission(treeUri: string): Promise<boolean>;

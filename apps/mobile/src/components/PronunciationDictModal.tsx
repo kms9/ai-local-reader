@@ -128,16 +128,24 @@ export function PronunciationDictModal({
     setRerecordModalOpen(false);
   };
 
+  const wasVisibleRef = React.useRef(false);
   useEffect(() => {
-    if (visible) {
+    if (visible && !wasVisibleRef.current) {
       setActiveTab(initialTab);
       setApiKeyDraft(deepseekApiKey);
       onRefreshWordCache();
-    } else {
+    } else if (!visible && wasVisibleRef.current) {
       resetForm();
       setConfigExpanded(false);
     }
+    wasVisibleRef.current = visible;
   }, [visible, initialTab, deepseekApiKey, onRefreshWordCache]);
+
+  useEffect(() => {
+    if (visible) {
+      setApiKeyDraft(deepseekApiKey);
+    }
+  }, [deepseekApiKey, visible]);
 
   const handleSave = async () => {
     if (!pattern.trim() || !replacement.trim()) return;
@@ -379,22 +387,35 @@ export function PronunciationDictModal({
             ListHeaderComponent={
               <View style={styles.headerBlock}>
                 <View style={styles.searchActionRow}>
-                  <TextInput
-                    value={cacheSearch}
-                    onChangeText={setCacheSearch}
-                    placeholder={`搜索 ${wordAudioEntries.length} 个已缓存英文单词...`}
-                    placeholderTextColor={palette.textMuted}
-                    autoCapitalize="none"
-                    autoCorrect={false}
+                  <View
                     style={[
-                      styles.searchInput,
+                      styles.searchInputWrap,
                       {
                         backgroundColor: palette.surface,
-                        borderColor: palette.border,
-                        color: palette.textPrimary
+                        borderColor: palette.border
                       }
                     ]}
-                  />
+                  >
+                    <TextInput
+                      value={cacheSearch}
+                      onChangeText={setCacheSearch}
+                      placeholder={`搜索 ${wordAudioEntries.length} 个已缓存英文单词...`}
+                      placeholderTextColor={palette.textMuted}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={[styles.searchInputInner, { color: palette.textPrimary }]}
+                    />
+                    {cacheSearch.length > 0 && (
+                      <Pressable
+                        onPress={() => setCacheSearch("")}
+                        hitSlop={8}
+                        accessibilityLabel="清空搜索"
+                        style={styles.searchClearBtn}
+                      >
+                        <AppIcon name="close" size={14} color={palette.textMuted} />
+                      </Pressable>
+                    )}
+                  </View>
                   <Pressable
                     onPress={() => {
                       setRerecordWord("");
@@ -700,7 +721,11 @@ export function PronunciationDictModal({
             <View
               style={[
                 styles.rerecordSheet,
-                { backgroundColor: palette.surface, borderColor: palette.border }
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.border,
+                  paddingBottom: Math.max(insets.bottom + 14, 28)
+                }
               ]}
             >
               <View style={styles.formHeaderRow}>
@@ -906,13 +931,27 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 8
   },
-  searchInput: {
+  searchInputWrap: {
     flex: 1,
     height: 40,
     borderRadius: 11,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 6,
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  searchInputInner: {
+    flex: 1,
+    height: "100%",
     fontSize: 13.5
+  },
+  searchClearBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center"
   },
   addWordBtn: {
     height: 40,

@@ -7,7 +7,15 @@ import {
   Text,
   View
 } from "react-native";
-import { AppIcon } from "./AppIcons";
+import { AppIcon, type AppIconName } from "./AppIcons";
+
+interface SecondarySwipeAction {
+  label: string;
+  icon: AppIconName;
+  bgColor: string;
+  textColor?: string;
+  onPress: () => void;
+}
 
 interface SwipeableRowProps {
   rowId: string;
@@ -17,6 +25,7 @@ interface SwipeableRowProps {
   borderRadius?: number;
   marginBottom?: number;
   dangerColor?: string;
+  secondaryAction?: SecondarySwipeAction;
   onOpenChange: (id: string | null) => void;
   onDelete: () => void;
   children: React.ReactNode;
@@ -24,22 +33,27 @@ interface SwipeableRowProps {
 
 /**
  * Native-feel horizontal left-swipe row with single-row mutex:
- * 1. Swipe left reveals crimson "删除" action block.
- * 2. Tap once on "删除" executes delete directly without blocking Alert.
- * 3. Tapping row body while open smoothly closes it; vertical scrolling is preserved.
+ * 1. Swipe left reveals optional secondary action ("更多") + crimson "删除" block.
+ * 2. Background tray extends slightly under the foreground card's rounded corner to eliminate seam gaps.
+ * 3. Background actions are hidden from TalkBack & pointer events while closed.
  */
 export function SwipeableRow({
   rowId,
   isOpen,
   disabled = false,
-  actionWidth = 80,
+  actionWidth = 76,
   borderRadius = 15,
   marginBottom = 9,
   dangerColor = "#DC2626",
+  secondaryAction,
   onOpenChange,
   onDelete,
   children
 }: SwipeableRowProps) {
+  const totalWidth = secondaryAction ? actionWidth * 2 : actionWidth;
+  const totalWidthRef = useRef(totalWidth);
+  totalWidthRef.current = totalWidth;
+
   const translateX = useRef(new Animated.Value(0)).current;
   const openRef = useRef(isOpen);
   openRef.current = isOpen;
@@ -48,37 +62,37 @@ export function SwipeableRow({
 
   useEffect(() => {
     Animated.spring(translateX, {
-      toValue: isOpen && !disabled ? -actionWidth : 0,
+      toValue: isOpen && !disabled ? -totalWidth : 0,
       useNativeDriver: true,
       bounciness: 3,
       speed: 22
     }).start();
-  }, [isOpen, disabled, actionWidth, translateX]);
+  }, [isOpen, disabled, totalWidth, translateX]);
 
   const panResponder = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, gs) => {
         if (disabledRef.current) return false;
-        // Only capture clearly horizontal swipes so FlatList vertical scroll stays buttery
         const isHorizontal = Math.abs(gs.dx) > 10 && Math.abs(gs.dx) > Math.abs(gs.dy) * 1.45;
         if (!isHorizontal) return false;
-        // Allow left swipe when closed, or right/left swipe when already open
         return openRef.current || gs.dx < -8;
       },
       onPanResponderMove: (_, gs) => {
-        const base = openRef.current ? -actionWidth : 0;
-        const next = Math.max(-actionWidth - 18, Math.min(0, base + gs.dx));
+        const w = totalWidthRef.current;
+        const base = openRef.current ? -w : 0;
+        const next = Math.max(-w - 18, Math.min(0, base + gs.dx));
         translateX.setValue(next);
       },
       onPanResponderRelease: (_, gs) => {
-        const base = openRef.current ? -actionWidth : 0;
+        const w = totalWidthRef.current;
+        const base = openRef.current ? -w : 0;
         const finalX = base + gs.dx;
-        const shouldOpen = gs.vx < -0.35 || (finalX < -actionWidth * 0.42 && gs.vx < 0.25);
+        const shouldOpen = gs.vx < -0.35 || (finalX < -w * 0.38 && gs.vx < 0.25);
         if (shouldOpen) {
           onOpenChange(rowId);
           Animated.spring(translateX, {
-            toValue: -actionWidth,
+            toValue: -w,
             useNativeDriver: true,
             bounciness: 3,
             speed: 22
@@ -94,8 +108,9 @@ export function SwipeableRow({
         }
       },
       onPanResponderTerminate: () => {
+        const w = totalWidthRef.current;
         Animated.spring(translateX, {
-          toValue: openRef.current ? -actionWidth : 0,
+          toValue: openRef.current ? -w : 0,
           useNativeDriver: true,
           bounciness: 3,
           speed: 22
@@ -104,18 +119,62 @@ export function SwipeableRow({
     })
   ).current;
 
+  const seamUnderfillColor = secondaryAction ? secondaryAction.bgColor : dangerColor;
+
   return (
     <View style={[styles.wrapper, { borderRadius, marginBottom }]}>
-      {/* Background revealed crimson delete button */}
+      {/* Background revealed action tray (hidden from a11y & touches when closed) */}
       {!disabled && (
-        <View style={[styles.actionTray, { width: actionWidth + 14, borderRadius }]}>
+        <View
+          pointerEvents={isOpen ? "auto" : "none"}
+          importantForAccessibility={isOpen ? "yes" : "no-hide-descendants"}
+          style={[
+            styles.actionTray,
+            {
+              width: totalWidth + 20,
+              backgroundColor: seamUnderfillColor,
+              borderRadius
+            }
+          ]}
+        >
+          {secondaryAction && (
+            <Pressable
+              onPress={() => {
+                onOpenChange(null);
+                secondaryAction.onPress();
+              }}
+              accessibilityLabel={secondaryAction.label}
+              style={[
+                styles.actionBtn,
+                {
+                  width: actionWidth,
+                  backgroundColor: secondaryAction.bgColor
+                }
+              ]}
+            >
+              <AppIcon
+                name={secondaryAction.icon}
+                size={18}
+                color={secondaryAction.textColor ?? "#FFFFFF"}
+              />
+              <Text
+                style={[
+                  styles.actionText,
+                  { color: secondaryAction.textColor ?? "#FFFFFF" }
+                ]}
+              >
+                {secondaryAction.label}
+              </Text>
+            </Pressable>
+          )}
           <Pressable
             onPress={() => {
               onOpenChange(null);
               onDelete();
             }}
+            accessibilityLabel="删除"
             style={[
-              styles.deleteBtn,
+              styles.actionBtn,
               {
                 width: actionWidth,
                 backgroundColor: dangerColor,
@@ -125,7 +184,7 @@ export function SwipeableRow({
             ]}
           >
             <AppIcon name="trash" size={18} color="#FFFFFF" />
-            <Text style={styles.deleteText}>删除</Text>
+            <Text style={styles.actionText}>删除</Text>
           </Pressable>
         </View>
       )}
@@ -136,7 +195,6 @@ export function SwipeableRow({
         style={{ transform: [{ translateX }] }}
       >
         {children}
-        {/* Transparent dismiss shield when row is open so tapping card closes it first */}
         {isOpen && !disabled && (
           <Pressable
             onPress={() => onOpenChange(null)}
@@ -158,16 +216,16 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     right: 0,
-    alignItems: "flex-end",
-    justifyContent: "center"
+    flexDirection: "row",
+    alignItems: "stretch",
+    justifyContent: "flex-end"
   },
-  deleteBtn: {
-    flex: 1,
+  actionBtn: {
     alignItems: "center",
     justifyContent: "center",
     gap: 4
   },
-  deleteText: {
+  actionText: {
     color: "#FFFFFF",
     fontSize: 12.5,
     fontWeight: "700"

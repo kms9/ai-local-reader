@@ -10,6 +10,7 @@ import {
   View,
   type LayoutChangeEvent
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HeadingItem, PlaybackSnapshot, ReadingTheme } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import type { SleepTimerMode, WordAudioCacheEntry } from "local-media-tts";
@@ -27,6 +28,7 @@ interface AudioPlayerScreenProps {
   totalChars: number;
   toc: HeadingItem[];
   activeVoiceId: number;
+  auditioningVoiceId?: number | null;
   sleepTimerMode: SleepTimerMode;
   sleepTimerRemainingMs: number;
   lastSleepTimerMinutes: number;
@@ -50,6 +52,7 @@ interface AudioPlayerScreenProps {
   onToggleTheme: () => void;
   onAuditionWord: (wordOrFileName: string) => void;
   onFixWord: (word: string, spokenPrompt: string, replayCurrent: boolean) => Promise<boolean>;
+  onCopyText: (text: string, toastLabel?: string) => boolean;
 }
 
 type ActiveSheet = "none" | "timer" | "voice" | "speed" | "toc";
@@ -71,6 +74,7 @@ export function AudioPlayerScreen({
   totalChars,
   toc,
   activeVoiceId,
+  auditioningVoiceId = null,
   sleepTimerMode,
   sleepTimerRemainingMs,
   lastSleepTimerMinutes,
@@ -93,8 +97,10 @@ export function AudioPlayerScreen({
   onToggleSubtitle,
   onToggleTheme,
   onAuditionWord,
-  onFixWord
+  onFixWord,
+  onCopyText
 }: AudioPlayerScreenProps) {
+  const insets = useSafeAreaInsets();
   const [barWidth, setBarWidth] = useState(1);
   const [sheet, setSheet] = useState<ActiveSheet>("none");
   const [dragRatio, setDragRatio] = useState<number | null>(null);
@@ -523,20 +529,32 @@ export function AudioPlayerScreen({
                   )
                 )}
               </Text>
-              {englishTokens.length > 0 && (
+              <View style={styles.subtitleActionRow}>
                 <Pressable
-                  onPress={() => {
-                    setWordFixInitial(englishTokens[0]);
-                    setWordFixOpen(true);
-                  }}
+                  onPress={() => onCopyText(effectiveSegmentText, "已复制当前片段")}
                   hitSlop={6}
-                  style={[styles.inlineFixHint, { backgroundColor: palette.accentSoft }]}
+                  style={[styles.inlineCopyBtn, { backgroundColor: palette.surfaceMuted }]}
                 >
-                  <Text style={[styles.inlineFixHintText, { color: palette.accent }]}>
-                    点击英文词即可原地纠音
+                  <AppIcon name="clipboard" size={12} color={palette.textSecondary} />
+                  <Text style={[styles.inlineCopyText, { color: palette.textSecondary }]}>
+                    复制本句
                   </Text>
                 </Pressable>
-              )}
+                {englishTokens.length > 0 && (
+                  <Pressable
+                    onPress={() => {
+                      setWordFixInitial(englishTokens[0]);
+                      setWordFixOpen(true);
+                    }}
+                    hitSlop={6}
+                    style={[styles.inlineFixHint, { backgroundColor: palette.accentSoft }]}
+                  >
+                    <Text style={[styles.inlineFixHintText, { color: palette.accent }]}>
+                      点击英文词即可原地纠音
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
           ) : isStandby ? (
             <Text style={[styles.subtitleMuted, { color: palette.textMuted }]}>
@@ -728,10 +746,13 @@ export function AudioPlayerScreen({
           </Pressable>
 
           <Pressable
-            disabled={!hasAnyItem}
+            disabled={!hasAnyItem || (isStandby && isExternalAudio)}
             onPress={() => handleStep(-1)}
             hitSlop={10}
-            style={[styles.stepBtn, { opacity: hasAnyItem ? 1 : 0.35 }]}
+            style={[
+              styles.stepBtn,
+              { opacity: hasAnyItem && !(isStandby && isExternalAudio) ? 1 : 0.35 }
+            ]}
           >
             <AppIcon name="prev" size={24} color={palette.textPrimary} />
           </Pressable>
@@ -756,10 +777,13 @@ export function AudioPlayerScreen({
           </Pressable>
 
           <Pressable
-            disabled={!hasAnyItem}
+            disabled={!hasAnyItem || (isStandby && isExternalAudio)}
             onPress={() => handleStep(1)}
             hitSlop={10}
-            style={[styles.stepBtn, { opacity: hasAnyItem ? 1 : 0.35 }]}
+            style={[
+              styles.stepBtn,
+              { opacity: hasAnyItem && !(isStandby && isExternalAudio) ? 1 : 0.35 }
+            ]}
           >
             <AppIcon name="next" size={24} color={palette.textPrimary} />
           </Pressable>
@@ -789,7 +813,13 @@ export function AudioPlayerScreen({
       >
         <Pressable style={styles.sheetBackdrop} onPress={() => setSheet("none")}>
           <Pressable
-            style={[styles.sheetCard, { backgroundColor: palette.surface }]}
+            style={[
+              styles.sheetCard,
+              {
+                backgroundColor: palette.surface,
+                paddingBottom: Math.max(insets.bottom + 14, 28)
+              }
+            ]}
             onPress={(e) => e.stopPropagation()}
           >
             <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -920,7 +950,13 @@ export function AudioPlayerScreen({
       >
         <Pressable style={styles.sheetBackdrop} onPress={() => setSheet("none")}>
           <Pressable
-            style={[styles.sheetCard, { backgroundColor: palette.surface }]}
+            style={[
+              styles.sheetCard,
+              {
+                backgroundColor: palette.surface,
+                paddingBottom: Math.max(insets.bottom + 14, 28)
+              }
+            ]}
             onPress={(e) => e.stopPropagation()}
           >
             <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -981,6 +1017,7 @@ export function AudioPlayerScreen({
       <VoicePickerSheet
         visible={sheet === "voice"}
         activeVoiceId={activeVoiceId}
+        auditioningVoiceId={auditioningVoiceId}
         palette={palette}
         onClose={() => setSheet("none")}
         onSelectVoice={onSelectVoice}
@@ -1120,6 +1157,25 @@ const styles = StyleSheet.create({
   englishWordInline: {
     fontWeight: "700",
     textDecorationLine: "underline"
+  },
+  subtitleActionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    flexWrap: "wrap",
+    gap: 8
+  },
+  inlineCopyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 99
+  },
+  inlineCopyText: {
+    fontSize: 11,
+    fontWeight: "600"
   },
   inlineFixHint: {
     paddingHorizontal: 10,

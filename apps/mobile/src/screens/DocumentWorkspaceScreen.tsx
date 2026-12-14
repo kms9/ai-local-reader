@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  BackHandler,
   FlatList,
   Keyboard,
   PanResponder,
@@ -13,13 +14,20 @@ import {
   TextInput,
   View
 } from "react-native";
-import { EnrichedMarkdownText, type MarkdownStyle } from "react-native-enriched-markdown";
-import type {
-  PlaybackSnapshot,
-  ReadingTheme,
-  SpeechDocument,
-  SpeechSegment,
-  WorkspaceMode
+import {
+  EnrichedMarkdownText,
+  type MarkdownStyle,
+  type Md4cFlags,
+  type TextContextMenuItem,
+  type TextSelectionMenuConfig
+} from "react-native-enriched-markdown";
+import {
+  normalizePastedMarkdown,
+  type PlaybackSnapshot,
+  type ReadingTheme,
+  type SpeechDocument,
+  type SpeechSegment,
+  type WorkspaceMode
 } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import type { SleepTimerMode, WordAudioCacheEntry } from "local-media-tts";
@@ -35,6 +43,194 @@ const EXPAND_STEP_UP = 24;
 const EXPAND_STEP_DOWN = 36;
 const TOP_TRIGGER_LOCAL_IDX = 5;
 const BOTTOM_TRIGGER_REMAINING = 8;
+
+const MD4C_FLAGS: Md4cFlags = {
+  hardSoftBreaks: true,
+  strikethrough: true
+};
+
+const SELECTION_MENU_CONFIG: TextSelectionMenuConfig = {
+  copy: { label: "复制" },
+  copyAsMarkdown: { enabled: true, label: "复制 Markdown" },
+  copyImageUrl: { enabled: false }
+};
+
+interface SegmentCardRowProps {
+  seg: SpeechSegment;
+  active: boolean;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  menuOpen: boolean;
+  tapToPlay: "single" | "longpress";
+  markdownStyle: MarkdownStyle;
+  palette: ThemePalette;
+  onTriggerPlay: (seg: SpeechSegment) => void;
+  onDismissMenu: () => void;
+  onFixWord: (sentence: string) => void;
+  onCopyText: (text: string, toastLabel?: string) => boolean;
+}
+
+const SegmentCardRow = React.memo(function SegmentCardRow({
+  seg,
+  active,
+  isPlaying,
+  isBuffering,
+  menuOpen,
+  tapToPlay,
+  markdownStyle,
+  palette,
+  onTriggerPlay,
+  onDismissMenu,
+  onFixWord,
+  onCopyText
+}: SegmentCardRowProps) {
+  const engTokens = useMemo(() => extractEnglishTokens(seg.spokenText), [seg.spokenText]);
+  const isTable = seg.kind === "table";
+  const isCode = seg.kind === "code";
+
+  const handleTextTap = useCallback(() => {
+    if (menuOpen) {
+      onDismissMenu();
+      return;
+    }
+    if (tapToPlay === "single") {
+      onTriggerPlay(seg);
+    }
+  }, [menuOpen, onDismissMenu, tapToPlay, onTriggerPlay, seg]);
+
+  const contextMenuItems = useMemo<TextContextMenuItem[]>(() => {
+    const items: TextContextMenuItem[] = [
+      {
+        text: "复制",
+        onPress: (ev) => {
+          const selected = ev.text?.trim() ?? "";
+          onCopyText(selected || seg.rawMarkdown, selected ? `已复制 ${selected.length} 字` : "已复制本段内容");
+        }
+      },
+      {
+        text: "复制本段",
+        onPress: () => {
+          onCopyText(seg.rawMarkdown, "已复制本段内容");
+        }
+      }
+    ];
+    if (seg.speakable) {
+      items.push({
+        text: "从此处朗读",
+        onPress: () => {
+          onTriggerPlay(seg);
+        }
+      });
+    }
+    if (engTokens.length > 0) {
+      items.push({
+        text: "英文纠音",
+        onPress: (ev) => {
+          const picked = ev.text?.trim() ?? "";
+          onFixWord(picked && extractEnglishTokens(picked).length > 0 ? picked : seg.spokenText);
+        }
+      });
+    }
+    return items;
+  }, [engTokens.length, onCopyText, onFixWord, onTriggerPlay, seg]);
+
+  if (seg.kind === "hr") {
+    return <View style={[styles.hrLine, { backgroundColor: palette.border }]} />;
+  }
+
+  return (
+    <View
+      style={[
+        styles.segCard,
+        active
+          ? {
+              backgroundColor: palette.accentHighlightBg,
+              borderColor: palette.accentHighlightBorder,
+              borderWidth: 1,
+              paddingLeft: 14
+            }
+          : {
+              backgroundColor: "transparent",
+              borderColor: "transparent",
+              borderWidth: 0
+            }
+      ]}
+    >
+      {active && (
+        <View
+          pointerEvents="none"
+          style={[styles.activeLeftBar, { backgroundColor: palette.accent }]}
+        />
+      )}
+      {active && (
+        <View style={styles.activeBadgeRow}>
+          <Text style={[styles.activeBadge, { color: palette.accent }]}>
+            {isBuffering ? "正在缓冲..." : isPlaying ? "正在朗读" : "已暂停"}
+          </Text>
+          <View style={styles.activeBadgeActions}>
+            <Pressable
+              onPress={() => onCopyText(seg.rawMarkdown, "已复制当前段落")}
+              hitSlop={8}
+              style={[styles.fixWordPill, { backgroundColor: palette.surface }]}
+            >
+              <Text style={[styles.fixWordPillText, { color: palette.textSecondary }]}>复制本段</Text>
+            </Pressable>
+            {engTokens.length > 0 && (
+              <Pressable
+                onPress={() => onFixWord(seg.spokenText)}
+                hitSlop={8}
+                style={[styles.fixWordPill, { backgroundColor: palette.surface }]}
+              >
+                <Text style={[styles.fixWordPillText, { color: palette.accent }]}>
+                  {engTokens.length === 1
+                    ? `纠音 · ${engTokens[0]}`
+                    : `纠音 · ${engTokens.length} 词`}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      {isTable && !active && (
+        <View style={styles.tableActionBar}>
+          <Text style={[styles.tableTagText, { color: palette.textMuted }]}>表格</Text>
+          <View style={styles.activeBadgeActions}>
+            <Pressable
+              onPress={() => onCopyText(seg.rawMarkdown, "已复制表格 Markdown")}
+              hitSlop={6}
+              style={[styles.fixWordPill, { backgroundColor: palette.surfaceMuted }]}
+            >
+              <Text style={[styles.fixWordPillText, { color: palette.textSecondary }]}>复制</Text>
+            </Pressable>
+            {seg.speakable && (
+              <Pressable
+                onPress={() => onTriggerPlay(seg)}
+                hitSlop={6}
+                style={[styles.fixWordPill, { backgroundColor: palette.accentSoft }]}
+              >
+                <Text style={[styles.fixWordPillText, { color: palette.accent }]}>朗读表格</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      <EnrichedMarkdownText
+        markdown={seg.rawMarkdown}
+        markdownStyle={markdownStyle}
+        flavor={isTable || isCode ? "github" : "commonmark"}
+        md4cFlags={MD4C_FLAGS}
+        selectable
+        selectionColor={palette.accentSoft}
+        selectionHandleColor={palette.accent}
+        selectionMenuConfig={SELECTION_MENU_CONFIG}
+        contextMenuItems={contextMenuItems}
+        onTextPress={handleTextTap}
+      />
+    </View>
+  );
+});
 
 interface DocumentWorkspaceScreenProps {
   item: MobileReaderItem;
@@ -55,9 +251,14 @@ interface DocumentWorkspaceScreenProps {
   onBack: () => void;
   onModeChanged: (mode: WorkspaceMode) => void;
   onReadProgressChange: (segIdx: number, totalSegments: number) => void;
-  onSave: (content: string, forceOverwrite: boolean) => Promise<SaveDocumentResult>;
+  onSave: (
+    content: string,
+    forceOverwrite: boolean,
+    afterMode?: WorkspaceMode
+  ) => Promise<SaveDocumentResult>;
   onSaveAsCopy: (content: string) => void;
   onReadClipboard: () => string;
+  onCopyText: (text: string, toastLabel?: string) => boolean;
   onPlayFromSegment: (segIdx: number, explicitContent?: string) => void;
   onTogglePlay: () => void;
   onStopPlayback: () => void;
@@ -101,6 +302,7 @@ export function DocumentWorkspaceScreen({
   onSave,
   onSaveAsCopy,
   onReadClipboard,
+  onCopyText,
   onPlayFromSegment,
   onTogglePlay,
   onStopPlayback,
@@ -124,10 +326,11 @@ export function DocumentWorkspaceScreen({
 
   const [autoFollow, setAutoFollow] = useState(true);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [editorSelection, setEditorSelection] = useState<{ start: number; end: number }>({
-    start: 0,
-    end: 0
-  });
+  const editorSelectionRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const selectionClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [forcedSelection, setForcedSelection] = useState<{ start: number; end: number } | undefined>(
+    undefined
+  );
   const [editorInitKey, setEditorInitKey] = useState(0);
   const [viewportSegIdx, setViewportSegIdx] = useState<number>(0);
 
@@ -228,6 +431,7 @@ export function DocumentWorkspaceScreen({
     return () => {
       if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       if (revealFailsafeRef.current) clearTimeout(revealFailsafeRef.current);
+      if (selectionClearTimerRef.current) clearTimeout(selectionClearTimerRef.current);
     };
   }, []);
 
@@ -535,7 +739,24 @@ export function DocumentWorkspaceScreen({
         color: palette.textPrimary,
         bulletColor: palette.accent,
         markerColor: palette.accent,
+        itemSpacing: 4,
         marginBottom: 0
+      },
+      table: {
+        fontSize: Math.max(12, fontSize - 2),
+        lineHeight: Math.round(Math.max(12, fontSize - 2) * 1.48),
+        color: palette.textPrimary,
+        headerBackgroundColor: palette.surfaceMuted,
+        headerTextColor: palette.textPrimary,
+        rowEvenBackgroundColor: palette.surface,
+        rowOddBackgroundColor: palette.bg,
+        borderColor: palette.border,
+        borderWidth: 1,
+        borderRadius: 8,
+        cellPaddingHorizontal: 10,
+        cellPaddingVertical: 7,
+        marginTop: 2,
+        marginBottom: 2
       },
       blockquote: {
         fontSize,
@@ -570,10 +791,10 @@ export function DocumentWorkspaceScreen({
     };
   }, [fontSize, lineHeight, palette]);
 
-  const handleSavePress = async (forceOverwrite = false) => {
+  const handleSavePress = async (forceOverwrite = false, afterMode: WorkspaceMode = "edit") => {
     setSaving(true);
     try {
-      const res = await onSave(draft, forceOverwrite);
+      const res = await onSave(draft, forceOverwrite, afterMode);
       if (res.conflict) {
         setConflictOpen(true);
         return false;
@@ -591,43 +812,75 @@ export function DocumentWorkspaceScreen({
 
   const enterEditMode = () => {
     onMenuOpenChange(false);
-    setEditorSelection({ start: 0, end: 0 });
+    if (selectionClearTimerRef.current) {
+      clearTimeout(selectionClearTimerRef.current);
+      selectionClearTimerRef.current = null;
+    }
+    editorSelectionRef.current = { start: 0, end: 0 };
+    // Never leave selection controlled on mount, otherwise Android EditText snaps cursor back to 0 on every keystroke
+    setForcedSelection(undefined);
     setEditorInitKey((k) => k + 1);
     setEditing(true);
     onModeChanged("edit");
   };
 
-  const exitEditMode = async () => {
+  const leaveEditToReading = useCallback(() => {
     Keyboard.dismiss();
-    if (isDirty) {
-      const ok = await handleSavePress(false);
-      if (!ok) return;
-    }
+    setForcedSelection(undefined);
     setEditing(false);
     revealListSmoothly();
     onModeChanged(isThisDocPlaying ? "voice" : "read");
+  }, [isThisDocPlaying, onModeChanged, revealListSmoothly]);
+
+  const exitEditMode = async () => {
+    Keyboard.dismiss();
+    const targetMode: WorkspaceMode = isThisDocPlaying ? "voice" : "read";
+    if (isDirty) {
+      const ok = await handleSavePress(false, targetMode);
+      if (!ok) return;
+    }
+    leaveEditToReading();
   };
 
-  const handleBackPress = () => {
-    if (editing && isDirty) {
-      Alert.alert("未保存的修改", "当前编辑内容尚未保存，是否先保存？", [
-        { text: "继续编辑", style: "cancel" },
-        {
-          text: "放弃修改",
-          style: "destructive",
-          onPress: () => {
-            setDraft(savedSnapshot);
-            onBack();
-          }
-        },
-        {
-          text: "保存并退出",
-          onPress: async () => {
-            const ok = await handleSavePress(false);
-            if (ok) onBack();
-          }
+  const handleEditCancelOrBack = useCallback(() => {
+    if (!isDirty) {
+      leaveEditToReading();
+      return;
+    }
+    Alert.alert("未保存的修改", "当前编辑内容尚未保存，是否先保存并返回阅读？", [
+      { text: "继续编辑", style: "cancel" },
+      {
+        text: "放弃修改",
+        style: "destructive",
+        onPress: () => {
+          setDraft(savedSnapshot);
+          leaveEditToReading();
         }
-      ]);
+      },
+      {
+        text: "保存并返回",
+        onPress: async () => {
+          const targetMode: WorkspaceMode = isThisDocPlaying ? "voice" : "read";
+          const ok = await handleSavePress(false, targetMode);
+          if (ok) leaveEditToReading();
+        }
+      }
+    ]);
+  }, [isDirty, isThisDocPlaying, leaveEditToReading, savedSnapshot]);
+
+  // Edit mode owns Android hardware Back so edge-swipe returns cleanly to Reading mode
+  useEffect(() => {
+    if (!editing) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      handleEditCancelOrBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [editing, handleEditCancelOrBack]);
+
+  const handleBackPress = () => {
+    if (editing) {
+      handleEditCancelOrBack();
       return;
     }
     onBack();
@@ -648,14 +901,91 @@ export function DocumentWorkspaceScreen({
     jumpToGlobalSegment(segIdx, false);
   };
 
-  const insertAtCursor = (snippet: string) => {
-    const start = Math.max(0, Math.min(draft.length, editorSelection.start));
-    const end = Math.max(start, Math.min(draft.length, editorSelection.end));
-    const next = `${draft.slice(0, start)}${snippet}${draft.slice(end)}`;
-    const nextPos = start + snippet.length;
-    setDraft(next);
-    setEditorSelection({ start: nextPos, end: nextPos });
+  const applyProgrammaticSelection = (start: number, end: number) => {
+    editorSelectionRef.current = { start, end };
+    setForcedSelection({ start, end });
+    if (selectionClearTimerRef.current) clearTimeout(selectionClearTimerRef.current);
+    selectionClearTimerRef.current = setTimeout(() => {
+      selectionClearTimerRef.current = null;
+      setForcedSelection(undefined);
+    }, 45);
   };
+
+  const insertAtCursor = (snippet: string, cursorOffsetFromStart?: number) => {
+    const sel = editorSelectionRef.current;
+    const start = Math.max(0, Math.min(draft.length, sel.start));
+    const end = Math.max(start, Math.min(draft.length, sel.end));
+    const next = `${draft.slice(0, start)}${snippet}${draft.slice(end)}`;
+    const nextPos =
+      cursorOffsetFromStart !== undefined ? start + cursorOffsetFromStart : start + snippet.length;
+    setDraft(next);
+    applyProgrammaticSelection(nextPos, nextPos);
+  };
+
+  const wrapBoldAtCursor = () => {
+    const sel = editorSelectionRef.current;
+    const start = Math.max(0, Math.min(draft.length, sel.start));
+    const end = Math.max(start, Math.min(draft.length, sel.end));
+    if (end > start) {
+      const selected = draft.slice(start, end);
+      const wrapped = `**${selected}**`;
+      setDraft(`${draft.slice(0, start)}${wrapped}${draft.slice(end)}`);
+      applyProgrammaticSelection(start + wrapped.length, start + wrapped.length);
+    } else {
+      insertAtCursor("****", 2);
+    }
+  };
+
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  const handleSegmentTriggerPlay = useCallback(
+    (seg: SpeechSegment) => {
+      if (!seg.speakable) return;
+      setAutoFollow(true);
+      onPlayFromSegment(seg.index, draftRef.current);
+    },
+    [onPlayFromSegment]
+  );
+
+  const handleDismissMenu = useCallback(() => {
+    onMenuOpenChange(false);
+  }, [onMenuOpenChange]);
+
+  const renderSegmentItem = useCallback(
+    ({ item: seg }: { item: SpeechSegment }) => {
+      const active = seg.index === playback.currentSegmentIndex && isThisDocPlaying;
+      return (
+        <SegmentCardRow
+          seg={seg}
+          active={active}
+          isPlaying={active ? playback.isPlaying : false}
+          isBuffering={active ? playback.isBuffering : false}
+          menuOpen={menuOpen}
+          tapToPlay={tapToPlay}
+          markdownStyle={markdownStyle}
+          palette={palette}
+          onTriggerPlay={handleSegmentTriggerPlay}
+          onDismissMenu={handleDismissMenu}
+          onFixWord={setWordFixSentence}
+          onCopyText={onCopyText}
+        />
+      );
+    },
+    [
+      playback.currentSegmentIndex,
+      playback.isPlaying,
+      playback.isBuffering,
+      isThisDocPlaying,
+      menuOpen,
+      tapToPlay,
+      markdownStyle,
+      palette,
+      handleSegmentTriggerPlay,
+      handleDismissMenu,
+      onCopyText
+    ]
+  );
 
   // --- Mode 2: Dedicated Full-Height IME-Safe Edit Mode ---
   if (editing) {
@@ -673,11 +1003,13 @@ export function DocumentWorkspaceScreen({
           ]}
         >
           <Pressable
-            onPress={() => void exitEditMode()}
+            onPress={handleEditCancelOrBack}
             style={[styles.topPillBtn, { backgroundColor: palette.surfaceMuted }]}
           >
             <AppIcon name="chevron-left" size={16} color={palette.textPrimary} />
-            <Text style={[styles.topPillText, { color: palette.textPrimary }]}>完成</Text>
+            <Text style={[styles.topPillText, { color: palette.textPrimary }]}>
+              {isDirty ? "取消" : "阅读"}
+            </Text>
           </Pressable>
 
           <View style={styles.editTitleWrap}>
@@ -692,7 +1024,10 @@ export function DocumentWorkspaceScreen({
 
           <Pressable
             disabled={saving}
-            onPress={() => void handleSavePress(false)}
+            onPress={() => {
+              if (isDirty) void handleSavePress(false, "edit");
+              else void exitEditMode();
+            }}
             style={[
               styles.saveBtn,
               {
@@ -707,7 +1042,7 @@ export function DocumentWorkspaceScreen({
                 { color: isDirty ? "#FFFFFF" : palette.textSecondary }
               ]}
             >
-              {saving ? "保存中" : "保存"}
+              {saving ? "保存中" : isDirty ? "保存" : "完成"}
             </Text>
           </Pressable>
         </View>
@@ -715,9 +1050,14 @@ export function DocumentWorkspaceScreen({
         <TextInput
           key={`editor-${editorInitKey}`}
           value={draft}
-          onChangeText={setDraft}
-          selection={editorSelection}
-          onSelectionChange={(e) => setEditorSelection(e.nativeEvent.selection)}
+          onChangeText={(nextText) => {
+            if (forcedSelection !== undefined) setForcedSelection(undefined);
+            setDraft(nextText);
+          }}
+          selection={forcedSelection}
+          onSelectionChange={(e) => {
+            editorSelectionRef.current = e.nativeEvent.selection;
+          }}
           multiline
           textAlignVertical="top"
           autoCorrect={false}
@@ -745,7 +1085,7 @@ export function DocumentWorkspaceScreen({
           <Pressable
             onPress={() => {
               const clip = onReadClipboard();
-              if (clip) insertAtCursor(clip);
+              if (clip) insertAtCursor(normalizePastedMarkdown(clip));
             }}
             style={[styles.editToolChip, { backgroundColor: palette.accentSoft }]}
           >
@@ -761,7 +1101,7 @@ export function DocumentWorkspaceScreen({
           </Pressable>
 
           <Pressable
-            onPress={() => insertAtCursor("****")}
+            onPress={wrapBoldAtCursor}
             style={[styles.editToolChip, { backgroundColor: palette.surfaceMuted }]}
           >
             <Text style={[styles.editToolText, { color: palette.textPrimary }]}>B 粗体</Text>
@@ -769,7 +1109,8 @@ export function DocumentWorkspaceScreen({
 
           <Pressable
             onPress={() => {
-              setEditorSelection({ start: 0, end: 0 });
+              editorSelectionRef.current = { start: 0, end: 0 };
+              setForcedSelection(undefined);
               setEditorInitKey((k) => k + 1);
             }}
             style={[styles.editToolChip, { backgroundColor: palette.surfaceMuted }]}
@@ -880,97 +1221,7 @@ export function DocumentWorkspaceScreen({
                   </Text>
                 </View>
               }
-              renderItem={({ item: seg }) => {
-                // ONLY highlight while actively listening to this document — zero flashing during pure reading!
-                const active = seg.index === playback.currentSegmentIndex && isThisDocPlaying;
-                const isHr = seg.kind === "hr";
-
-                if (isHr) {
-                  return <View style={[styles.hrLine, { backgroundColor: palette.border }]} />;
-                }
-
-                const triggerPlay = () => {
-                  if (menuOpen) {
-                    onMenuOpenChange(false);
-                    return;
-                  }
-                  if (!seg.speakable) return;
-                  setAutoFollow(true);
-                  onPlayFromSegment(seg.index, draft);
-                };
-
-                const engTokens = extractEnglishTokens(seg.spokenText);
-                const handleLongPress = () => {
-                  if (tapToPlay === "longpress") {
-                    triggerPlay();
-                  } else if (engTokens.length > 0) {
-                    setWordFixSentence(seg.spokenText);
-                  }
-                };
-
-                return (
-                  <Pressable
-                    onPress={
-                      tapToPlay === "single"
-                        ? triggerPlay
-                        : menuOpen
-                          ? () => onMenuOpenChange(false)
-                          : undefined
-                    }
-                    onLongPress={handleLongPress}
-                    style={[
-                      styles.segCard,
-                      active
-                        ? {
-                            backgroundColor: palette.accentHighlightBg,
-                            borderColor: palette.accentHighlightBorder,
-                            borderLeftWidth: 3.5
-                          }
-                        : {
-                            backgroundColor: "transparent",
-                            borderColor: "transparent",
-                            borderLeftWidth: 0
-                          }
-                    ]}
-                  >
-                    {active && (
-                      <View style={styles.activeBadgeRow}>
-                        <Text style={[styles.activeBadge, { color: palette.accent }]}>
-                          {playback.isBuffering
-                            ? "正在缓冲..."
-                            : playback.isPlaying
-                              ? "正在朗读"
-                              : "已暂停"}
-                        </Text>
-                        {engTokens.length > 0 && (
-                          <Pressable
-                            onPress={(e) => {
-                              e.stopPropagation();
-                              setWordFixSentence(seg.spokenText);
-                            }}
-                            hitSlop={8}
-                            style={[styles.fixWordPill, { backgroundColor: palette.surface }]}
-                          >
-                            <Text style={[styles.fixWordPillText, { color: palette.accent }]}>
-                              {engTokens.length === 1
-                                ? `纠音 · ${engTokens[0]}`
-                                : `纠音 · ${engTokens.length} 词`}
-                            </Text>
-                          </Pressable>
-                        )}
-                      </View>
-                    )}
-
-                    {/* Rich formatted Markdown preserved in BOTH reading and listening! */}
-                    <View pointerEvents="none">
-                      <EnrichedMarkdownText
-                        markdown={seg.rawMarkdown}
-                        markdownStyle={markdownStyle}
-                      />
-                    </View>
-                  </Pressable>
-                );
-              }}
+              renderItem={renderSegmentItem}
             />
           </Animated.View>
 
@@ -990,8 +1241,44 @@ export function DocumentWorkspaceScreen({
             </Pressable>
           )}
 
-          {/* Bottom Area: Menu / Unified MiniPlayer / Pure Reading Footer */}
-          {menuOpen ? (
+          {/* Bottom Area: Unified MiniPlayer (with handle & menu button) OR Pure Reading Footer */}
+          {hasAnyActivePlayback ? (
+            <View {...swipeUpMenuPan.panHandlers}>
+              <MiniPlayer
+                playback={playback}
+                sleepTimerMode={sleepTimerMode}
+                sleepTimerRemainingMs={sleepTimerRemainingMs}
+                palette={palette}
+                showMenuHandle
+                onOpenMenu={() => onMenuOpenChange(true)}
+                onExpand={onOpenImmersiveAudio}
+                onTogglePlay={onTogglePlay}
+                onClose={onStopPlayback}
+              />
+            </View>
+          ) : (
+            <Pressable
+              {...swipeUpMenuPan.panHandlers}
+              onPress={() => onMenuOpenChange(true)}
+              accessibilityLabel="上滑显示工具栏"
+              style={[styles.pureFooter, { backgroundColor: palette.bg }]}
+            >
+              <View style={styles.pureFooterCenter}>
+                <AppIcon name="arrow-up" size={11} color={palette.textMuted} strokeWidth={1.8} />
+                <Text style={[styles.pureFooterHint, { color: palette.textMuted }]}>
+                  上滑显示工具栏
+                </Text>
+              </View>
+              {totalSegs > 0 && (
+                <Text style={[styles.pureFooterCount, { color: palette.textMuted }]}>
+                  {Math.min(totalSegs, activeSegIdx + 1)} / {totalSegs}
+                </Text>
+              )}
+            </Pressable>
+          )}
+
+          {/* Overlay Bottom Menu Bar (absolute so toggling menu causes ZERO text viewport jump!) */}
+          {menuOpen && (
             <View
               style={[
                 styles.menuBottomBar,
@@ -1042,37 +1329,6 @@ export function DocumentWorkspaceScreen({
                 </Text>
               </Pressable>
             </View>
-          ) : hasAnyActivePlayback ? (
-            <View {...swipeUpMenuPan.panHandlers}>
-              <MiniPlayer
-                playback={playback}
-                sleepTimerMode={sleepTimerMode}
-                sleepTimerRemainingMs={sleepTimerRemainingMs}
-                palette={palette}
-                onExpand={onOpenImmersiveAudio}
-                onTogglePlay={onTogglePlay}
-                onClose={onStopPlayback}
-              />
-            </View>
-          ) : (
-            <Pressable
-              {...swipeUpMenuPan.panHandlers}
-              onPress={() => onMenuOpenChange(true)}
-              accessibilityLabel="上滑显示工具栏"
-              style={[styles.pureFooter, { backgroundColor: palette.bg }]}
-            >
-              <View style={styles.pureFooterCenter}>
-                <AppIcon name="arrow-up" size={11} color={palette.textMuted} strokeWidth={1.8} />
-                <Text style={[styles.pureFooterHint, { color: palette.textMuted }]}>
-                  上滑显示工具栏
-                </Text>
-              </View>
-              {totalSegs > 0 && (
-                <Text style={[styles.pureFooterCount, { color: palette.textMuted }]}>
-                  {Math.min(totalSegs, activeSegIdx + 1)} / {totalSegs}
-                </Text>
-              )}
-            </Pressable>
           )}
         </View>
       )}
@@ -1100,7 +1356,7 @@ export function DocumentWorkspaceScreen({
             </Text>
             <Text numberOfLines={1} style={[styles.topSub, { color: palette.textMuted }]}>
               {draft.length.toLocaleString()} 字 ·{" "}
-              {tapToPlay === "single" ? "点击段落即可听读" : "长按段落即可听读"}
+              {tapToPlay === "single" ? "点段落听读 · 长按选词复制" : "长按选词复制或听读"}
             </Text>
           </View>
 
@@ -1305,13 +1561,37 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 8,
-    marginBottom: 5
+    marginBottom: 5,
+    position: "relative",
+    overflow: "hidden"
+  },
+  activeLeftBar: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 3.5
   },
   activeBadgeRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     marginBottom: 4
+  },
+  activeBadgeActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
+  },
+  tableActionBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 4
+  },
+  tableTagText: {
+    fontSize: 11,
+    fontWeight: "600"
   },
   activeBadge: {
     fontSize: 11,
@@ -1367,11 +1647,15 @@ const styles = StyleSheet.create({
     opacity: 0.6
   },
   menuBottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
     height: 60,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
     alignItems: "center",
-    elevation: 4
+    elevation: 6
   },
   menuToolItem: {
     flex: 1,

@@ -27,6 +27,7 @@ interface SettingsScreenProps {
   safBound: boolean;
   safRootName: string;
   selfCheckText: string;
+  auditioningVoiceId?: number | null;
   palette: ThemePalette;
   onSelectVoice: (voiceId: number) => void;
   onPreviewVoice: (text: string, overrideVoiceId?: number) => void;
@@ -65,6 +66,7 @@ export function SettingsScreen({
   safBound,
   safRootName,
   selfCheckText,
+  auditioningVoiceId = null,
   palette,
   onSelectVoice,
   onPreviewVoice,
@@ -444,6 +446,7 @@ export function SettingsScreen({
       <VoicePickerSheet
         visible={voiceSheetOpen}
         activeVoiceId={settings.activeVoiceId}
+        auditioningVoiceId={auditioningVoiceId}
         palette={palette}
         onClose={() => setVoiceSheetOpen(false)}
         onSelectVoice={onSelectVoice}

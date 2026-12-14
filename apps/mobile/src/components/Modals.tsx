@@ -10,7 +10,9 @@ import {
   TextInput,
   View
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { HeadingItem, ReadingTheme, WorkspaceMode } from "@local-ai-reader/domain";
+import { normalizePastedMarkdown } from "@local-ai-reader/domain";
 import type { ThemePalette } from "@local-ai-reader/app-host";
 import { KOKORO_CURATED_VOICES, type MobileFolderNode } from "../types";
 import { AppIcon, type AppIconName } from "./AppIcons";
@@ -33,6 +35,7 @@ export function QuickPasteModal({
   onClose,
   onCreate
 }: QuickPasteModalProps) {
+  const insets = useSafeAreaInsets();
   const [text, setText] = useState("");
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [clipboardTip, setClipboardTip] = useState<string | null>(null);
@@ -65,7 +68,7 @@ export function QuickPasteModal({
   const handleReadClipboard = () => {
     const clip = onReadClipboard();
     if (clip && clip.trim().length > 0) {
-      setText(clip);
+      setText(normalizePastedMarkdown(clip));
       setClipboardTip(null);
     } else {
       setClipboardTip("剪贴板暂无文本内容");
@@ -74,7 +77,7 @@ export function QuickPasteModal({
 
   const submit = (mode: WorkspaceMode) => {
     if (!text.trim()) return;
-    const payload = text;
+    const payload = normalizePastedMarkdown(text);
     setText("");
     onCreate(payload, mode);
     onClose();
@@ -87,7 +90,11 @@ export function QuickPasteModal({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -192,6 +199,7 @@ export function TocSheet({
   onClose,
   onSelectHeading
 }: TocSheetProps) {
+  const insets = useSafeAreaInsets();
   const currentHeadingIdx = useMemo(() => {
     let best = -1;
     for (let i = 0; i < headings.length; i++) {
@@ -201,6 +209,11 @@ export function TocSheet({
     return best;
   }, [headings, activeSegmentIndex]);
 
+  const minLevel = useMemo(
+    () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
+    [headings]
+  );
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -208,16 +221,26 @@ export function TocSheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "74%" }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              maxHeight: "74%",
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
           <View style={styles.sheetHeader}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.sheetTitle, { color: palette.textPrimary }]}>文档目录</Text>
-              <Text style={[styles.sheetSub, { color: palette.textMuted }]} numberOfLines={1}>
-                {title} · {headings.length} 节
-              </Text>
+              <View style={styles.tocSubRow}>
+                <Text style={[styles.sheetSub, { color: palette.textMuted, flexShrink: 1 }]} numberOfLines={1}>
+                  {title}
+                </Text>
+                <Text style={[styles.sheetSub, { color: palette.textMuted, flexShrink: 0 }]}>
+                  {" "}· 共 {headings.length} 节
+                </Text>
+              </View>
             </View>
             <Pressable onPress={onClose} hitSlop={10}>
               <Text style={[styles.closeLink, { color: palette.textSecondary }]}>关闭</Text>
@@ -242,7 +265,7 @@ export function TocSheet({
                     style={[
                       styles.tocRow,
                       {
-                        paddingLeft: 12 + Math.max(0, h.level - 1) * 14,
+                        paddingLeft: 12 + Math.max(0, h.level - minLevel) * 14,
                         backgroundColor: isCurrent ? palette.accentSoft : "transparent"
                       }
                     ]}
@@ -278,6 +301,7 @@ export function TocSheet({
 interface VoicePickerSheetProps {
   visible: boolean;
   activeVoiceId: number;
+  auditioningVoiceId?: number | null;
   palette: ThemePalette;
   onClose: () => void;
   onSelectVoice: (voiceId: number) => void;
@@ -287,11 +311,13 @@ interface VoicePickerSheetProps {
 export function VoicePickerSheet({
   visible,
   activeVoiceId,
+  auditioningVoiceId = null,
   palette,
   onClose,
   onSelectVoice,
   onAuditionVoice
 }: VoicePickerSheetProps) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -299,7 +325,12 @@ export function VoicePickerSheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "78%" }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              maxHeight: "78%",
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -370,11 +401,30 @@ export function VoicePickerSheet({
                       onAuditionVoice(v.id);
                     }}
                     hitSlop={6}
-                    style={[styles.auditionBtn, { backgroundColor: palette.surfaceMuted }]}
+                    style={[
+                      styles.auditionBtn,
+                      {
+                        backgroundColor:
+                          auditioningVoiceId === v.id
+                            ? palette.accent
+                            : selected
+                              ? palette.surface
+                              : palette.surfaceMuted
+                      }
+                    ]}
                   >
-                    <AppIcon name="play" size={11} color={palette.textPrimary} />
-                    <Text style={[styles.auditionBtnText, { color: palette.textPrimary }]}>
-                      试听
+                    <AppIcon
+                      name={auditioningVoiceId === v.id ? "voice" : "play"}
+                      size={11}
+                      color={auditioningVoiceId === v.id ? "#FFFFFF" : palette.textPrimary}
+                    />
+                    <Text
+                      style={[
+                        styles.auditionBtnText,
+                        { color: auditioningVoiceId === v.id ? "#FFFFFF" : palette.textPrimary }
+                      ]}
+                    >
+                      {auditioningVoiceId === v.id ? "试听中" : "试听"}
                     </Text>
                   </Pressable>
                 </Pressable>
@@ -409,6 +459,7 @@ export function TypographySheet({
   onChangeTheme,
   onChangeTypography
 }: TypographySheetProps) {
+  const insets = useSafeAreaInsets();
   const themes: { id: ReadingTheme; label: string; bg: string; fg: string }[] = [
     { id: "light", label: "浅灰护眼", bg: "#F6F8F6", fg: "#1C241E" },
     { id: "paper", label: "暖纸阅读", bg: "#F5EFE1", fg: "#2E251A" },
@@ -422,7 +473,11 @@ export function TypographySheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -548,6 +603,7 @@ export function ActionMenuSheet({
   palette,
   onClose
 }: ActionMenuSheetProps) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -555,7 +611,11 @@ export function ActionMenuSheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -765,11 +825,14 @@ export function CreateFolderModal({
   );
 }
 
-// --- 8. Rename Folder Modal ---
+// --- 8. Rename Folder / File Modal ---
 interface RenameFolderModalProps {
   visible: boolean;
   initialName: string;
   folderPath: string;
+  titleLabel?: string;
+  subtitlePrefix?: string;
+  placeholder?: string;
   palette: ThemePalette;
   onClose: () => void;
   onConfirm: (newName: string) => void;
@@ -779,6 +842,9 @@ export function RenameFolderModal({
   visible,
   initialName,
   folderPath,
+  titleLabel = "重命名目录",
+  subtitlePrefix = "原路径：",
+  placeholder = "输入新的目录名称",
   palette,
   onClose,
   onConfirm
@@ -800,14 +866,15 @@ export function RenameFolderModal({
             { backgroundColor: palette.surface, borderColor: palette.border }
           ]}
         >
-          <Text style={[styles.dialogTitle, { color: palette.textPrimary }]}>重命名目录</Text>
-          <Text style={[styles.sheetSub, { color: palette.textMuted, marginBottom: 12 }]}>
-            原路径：{folderPath}
+          <Text style={[styles.dialogTitle, { color: palette.textPrimary }]}>{titleLabel}</Text>
+          <Text style={[styles.sheetSub, { color: palette.textMuted, marginBottom: 12 }]} numberOfLines={1}>
+            {subtitlePrefix}
+            {folderPath}
           </Text>
           <TextInput
             value={name}
             onChangeText={setName}
-            placeholder="输入新的目录名称"
+            placeholder={placeholder}
             placeholderTextColor={palette.textMuted}
             autoFocus
             selectTextOnFocus
@@ -877,6 +944,7 @@ export function MoveToFolderModal({
   onSelectFolder,
   onCreateAndMove
 }: MoveToFolderModalProps) {
+  const insets = useSafeAreaInsets();
   const [creatingInline, setCreatingInline] = useState(false);
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -928,7 +996,12 @@ export function MoveToFolderModal({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.surface, borderColor: palette.border, maxHeight: "76%" }
+            {
+              backgroundColor: palette.surface,
+              borderColor: palette.border,
+              maxHeight: "76%",
+              paddingBottom: Math.max(insets.bottom + 14, 26)
+            }
           ]}
         >
           <View style={[styles.sheetHandle, { backgroundColor: palette.border }]} />
@@ -1090,6 +1163,11 @@ const styles = StyleSheet.create({
   },
   sheetSub: {
     fontSize: 12,
+    marginTop: 2
+  },
+  tocSubRow: {
+    flexDirection: "row",
+    alignItems: "center",
     marginTop: 2
   },
   closeLink: {

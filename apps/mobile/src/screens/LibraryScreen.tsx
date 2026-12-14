@@ -59,6 +59,7 @@ interface LibraryScreenProps {
   onCreateBlankDoc: (folderPath?: string) => void;
   onImportAudio: () => void;
   onTogglePinItems: (itemIds: string[], explicitPin?: boolean) => void;
+  onRenameItem: (itemId: string, newTitle: string) => Promise<boolean>;
   onDeleteItem: (itemId: string) => void;
   onBatchDeleteItems: (itemIds: string[]) => Promise<number>;
 }
@@ -123,6 +124,7 @@ export function LibraryScreen({
   onCreateBlankDoc,
   onImportAudio,
   onTogglePinItems,
+  onRenameItem,
   onDeleteItem,
   onBatchDeleteItems
 }: LibraryScreenProps) {
@@ -133,6 +135,9 @@ export function LibraryScreen({
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
   const [folderActionTarget, setFolderActionTarget] = useState<MobileFolderNode | null>(null);
   const [renameFolderTarget, setRenameFolderTarget] = useState<MobileFolderNode | null>(null);
+  const [fileActionTarget, setFileActionTarget] = useState<MobileReaderItem | null>(null);
+  const [renameFileTarget, setRenameFileTarget] = useState<MobileReaderItem | null>(null);
+  const [singleMoveItem, setSingleMoveItem] = useState<MobileReaderItem | null>(null);
   const [moveSheetOpen, setMoveSheetOpen] = useState(false);
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -418,15 +423,20 @@ export function LibraryScreen({
   };
 
   const handleMoveSelectedTo = async (targetFolderPath: string) => {
-    if (selectedMovableItems.length === 0 || batchMoving) return;
+    const moveTargets = singleMoveItem ? [singleMoveItem] : selectedMovableItems;
+    if (moveTargets.length === 0 || batchMoving) return;
     setBatchMoving(true);
     try {
       await onMoveItems(
-        selectedMovableItems.map((it) => it.id),
+        moveTargets.map((it) => it.id),
         targetFolderPath
       );
-      setSelectedIds(new Set());
-      onSelectionModeChange(false);
+      if (singleMoveItem) {
+        setSingleMoveItem(null);
+      } else {
+        setSelectedIds(new Set());
+        onSelectionModeChange(false);
+      }
     } finally {
       setBatchMoving(false);
     }
@@ -467,11 +477,11 @@ export function LibraryScreen({
     const parts: string[] = [];
     if (item.totalSegments && item.totalSegments > 0) {
       if ((item.lastListenedAt ?? 0) >= (item.lastOpenedAt ?? 0) && (item.lastSegmentIndex ?? 0) > 0) {
-        parts.push(`听至 第 ${(item.lastSegmentIndex ?? 0) + 1}/${item.totalSegments} 段`);
+        parts.push(`听 ${(item.lastSegmentIndex ?? 0) + 1}/${item.totalSegments}`);
       } else if ((item.lastReadSegmentIndex ?? 0) > 0) {
-        parts.push(`读至 第 ${(item.lastReadSegmentIndex ?? 0) + 1}/${item.totalSegments} 段`);
+        parts.push(`读 ${(item.lastReadSegmentIndex ?? 0) + 1}/${item.totalSegments}`);
       } else if ((item.lastSegmentIndex ?? 0) > 0) {
-        parts.push(`听至 第 ${(item.lastSegmentIndex ?? 0) + 1}/${item.totalSegments} 段`);
+        parts.push(`听 ${(item.lastSegmentIndex ?? 0) + 1}/${item.totalSegments}`);
       }
     }
     if (item.charCount) {
@@ -579,26 +589,53 @@ export function LibraryScreen({
 
       {searchOpen && !selectionMode && (
         <View style={styles.searchWrap}>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="搜索全部资料标题、文件名或目录..."
-            placeholderTextColor={palette.textMuted}
-            autoFocus
+          <View
             style={[
-              styles.searchInput,
+              styles.searchInputWrap,
               {
                 backgroundColor: palette.surface,
-                borderColor: palette.border,
-                color: palette.textPrimary
+                borderColor: palette.border
               }
             ]}
-          />
+          >
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="搜索全部资料标题、文件名或目录..."
+              placeholderTextColor={palette.textMuted}
+              autoFocus
+              style={[styles.searchInputInner, { color: palette.textPrimary }]}
+            />
+            {query.length > 0 && (
+              <Pressable
+                onPress={() => setQuery("")}
+                hitSlop={8}
+                accessibilityLabel="清空搜索"
+                style={styles.searchClearBtn}
+              >
+                <AppIcon name="close" size={14} color={palette.textMuted} />
+              </Pressable>
+            )}
+          </View>
         </View>
       )}
 
-      {/* WeChat-Read Style Sub-Tab Bar: 最近 | 目录 + 管理 */}
-      {!isSearching && (
+      {/* Read-only scope banner when multi-selecting inside active search results */}
+      {selectionMode && isSearching && (
+        <View
+          style={[
+            styles.selectScopeBanner,
+            { backgroundColor: palette.surfaceMuted, borderBottomColor: palette.border }
+          ]}
+        >
+          <Text numberOfLines={1} style={[styles.selectScopeText, { color: palette.textSecondary }]}>
+            当前搜索范围：“{query.trim()}” · 共 {selectableFileItems.length} 项
+          </Text>
+        </View>
+      )}
+
+      {/* WeChat-Read Style Sub-Tab Bar: 最近 | 目录 + 选择 (hidden during search or multi-select) */}
+      {!isSearching && !selectionMode && (
         <View style={[styles.subTabRow, { borderBottomColor: palette.border }]}>
           <View style={styles.subTabGroup}>
             {(
@@ -882,6 +919,9 @@ export function LibraryScreen({
           const isSample = item.source === "sample";
           const isSelected = selectedIds.has(item.id);
           const isActivePlaying = item.id === activePlaybackItemId;
+          const isCardHighlighted = (selectionMode && isSelected) || isActivePlaying;
+          const showPathLine =
+            isSearching || (subTab === "recent" && item.folderPath !== rootFolderPath);
 
           return (
             <SwipeableRow
@@ -889,6 +929,13 @@ export function LibraryScreen({
               isOpen={openSwipeId === item.id}
               disabled={selectionMode || isSample}
               dangerColor={palette.danger}
+              secondaryAction={{
+                label: "更多",
+                icon: "more",
+                bgColor: palette.accent,
+                textColor: "#FFFFFF",
+                onPress: () => setFileActionTarget(item)
+              }}
               onOpenChange={setOpenSwipeId}
               onDelete={() => onDeleteItem(item.id)}
             >
@@ -945,7 +992,11 @@ export function LibraryScreen({
                     styles.itemIcon,
                     {
                       backgroundColor:
-                        item.kind === "audio" ? palette.warningSoft : palette.accentSoft
+                        item.kind === "audio"
+                          ? palette.warningSoft
+                          : isCardHighlighted
+                            ? palette.surface
+                            : palette.accentSoft
                     }
                   ]}
                 >
@@ -978,7 +1029,16 @@ export function LibraryScreen({
                       {item.title}
                     </Text>
                     {isActivePlaying && (
-                      <View style={[styles.playingBadge, { backgroundColor: palette.accentSoft }]}>
+                      <View
+                        style={[
+                          styles.playingBadge,
+                          {
+                            backgroundColor: isCardHighlighted
+                              ? palette.surface
+                              : palette.accentSoft
+                          }
+                        ]}
+                      >
                         <Text style={[styles.playingBadgeText, { color: palette.accent }]}>
                           {activePlaybackPlaying ? "正在听" : "已暂停"}
                         </Text>
@@ -991,7 +1051,7 @@ export function LibraryScreen({
                   >
                     {renderProgressText(item)}
                   </Text>
-                  {(subTab === "recent" || isSearching) && (
+                  {showPathLine && (
                     <Text numberOfLines={1} style={[styles.itemPath, { color: palette.textMuted }]}>
                       {item.folderPath}
                     </Text>
@@ -1007,7 +1067,14 @@ export function LibraryScreen({
                         onOpenDocument(item.id, "voice");
                       }}
                       hitSlop={8}
-                      style={[styles.listenChip, { backgroundColor: palette.accentSoft }]}
+                      style={[
+                        styles.listenChip,
+                        {
+                          backgroundColor: isCardHighlighted
+                            ? palette.surface
+                            : palette.accentSoft
+                        }
+                      ]}
                     >
                       <AppIcon name="headphones" size={13} color={palette.accent} />
                       <Text style={[styles.listenChipText, { color: palette.accent }]}>听读</Text>
@@ -1152,13 +1219,6 @@ export function LibraryScreen({
         onClose={() => setCreateMenuOpen(false)}
         options={[
           {
-            id: "paste",
-            icon: "clipboard",
-            title: "粘贴长文新建",
-            subtitle: "一键读取剪贴板，支持 2 万字以上文章",
-            onPress: () => onOpenQuickPaste(targetCreateFolder)
-          },
-          {
             id: "blank",
             icon: "edit",
             title: "新建空白笔记",
@@ -1189,6 +1249,13 @@ export function LibraryScreen({
             title: safBound ? "更换关联本地文件夹" : "关联本地文档文件夹",
             subtitle: "持久同步你手机里的 Markdown 笔记目录",
             onPress: onBindSaf
+          },
+          {
+            id: "paste",
+            icon: "clipboard",
+            title: "粘贴长文新建",
+            subtitle: "一键读取剪贴板，支持 2 万字以上文章",
+            onPress: () => onOpenQuickPaste(targetCreateFolder)
           }
         ]}
       />
@@ -1259,15 +1326,101 @@ export function LibraryScreen({
         }}
       />
 
+      {/* Single-File Quick Management Sheet (Pin / Rename / Move / Batch / Delete) */}
+      <ActionMenuSheet
+        visible={fileActionTarget !== null}
+        title={fileActionTarget?.title || "资料操作"}
+        subtitle={fileActionTarget?.folderPath}
+        palette={palette}
+        onClose={() => setFileActionTarget(null)}
+        options={
+          fileActionTarget
+            ? [
+                {
+                  id: "pin-file",
+                  icon: "pin",
+                  title: fileActionTarget.isPinned ? "取消置顶" : "置顶资料",
+                  subtitle: fileActionTarget.isPinned
+                    ? "恢复按最近阅读/听读顺序排列"
+                    : "固定在列表最上方方便随时继续",
+                  onPress: () => onTogglePinItems([fileActionTarget.id], !fileActionTarget.isPinned)
+                },
+                ...(fileActionTarget.source !== "sample"
+                  ? [
+                      {
+                        id: "rename-file",
+                        icon: "edit" as const,
+                        title: "重命名",
+                        subtitle: "修改标题并同步保留阅读与听读断点",
+                        onPress: () => setRenameFileTarget(fileActionTarget)
+                      },
+                      {
+                        id: "move-file",
+                        icon: "folder" as const,
+                        title: "移动到目录",
+                        subtitle: "整理归档到指定文件夹",
+                        onPress: () => {
+                          setSingleMoveItem(fileActionTarget);
+                          setMoveSheetOpen(true);
+                        }
+                      }
+                    ]
+                  : []),
+                {
+                  id: "batch-file",
+                  icon: "checklist",
+                  title: "进入批量选择",
+                  subtitle: "同时整理多个文件",
+                  onPress: () => enterSelectionWith(fileActionTarget)
+                },
+                ...(fileActionTarget.source !== "sample"
+                  ? [
+                      {
+                        id: "delete-file",
+                        icon: "trash" as const,
+                        title: "删除文件",
+                        subtitle: "从本地永久移除此资料",
+                        danger: true,
+                        onPress: () => onDeleteItem(fileActionTarget.id)
+                      }
+                    ]
+                  : [])
+              ]
+            : []
+        }
+      />
+
+      <RenameFolderModal
+        visible={renameFileTarget !== null}
+        initialName={renameFileTarget?.title ?? ""}
+        folderPath={renameFileTarget?.fileName ?? ""}
+        titleLabel="重命名资料"
+        subtitlePrefix="当前文件："
+        placeholder="输入新的资料名称"
+        palette={palette}
+        onClose={() => setRenameFileTarget(null)}
+        onConfirm={(newTitle) => {
+          if (!renameFileTarget) return;
+          void onRenameItem(renameFileTarget.id, newTitle);
+        }}
+      />
+
       <MoveToFolderModal
         visible={moveSheetOpen}
-        itemCount={selectedMovableItems.length}
-        sourceFolderPaths={selectedMovableItems.map((it) => it.folderPath)}
+        itemCount={singleMoveItem ? 1 : selectedMovableItems.length}
+        sourceFolderPaths={
+          singleMoveItem
+            ? [singleMoveItem.folderPath]
+            : selectedMovableItems.map((it) => it.folderPath)
+        }
         folders={folders}
         rootFolderPath={rootFolderPath}
         canCreateFolder={safBound}
         palette={palette}
-        onClose={() => setMoveSheetOpen(false)}
+        onClose={() => {
+          setMoveSheetOpen(false);
+          setSingleMoveItem(null);
+        }}
         onSelectFolder={(targetPath) => void handleMoveSelectedTo(targetPath)}
         onCreateAndMove={async (parentPath, folderName) => {
           const createdPath = await onCreateFolder(parentPath, folderName);
@@ -1350,12 +1503,35 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingBottom: 8
   },
-  searchInput: {
+  searchInputWrap: {
     height: 40,
     borderRadius: 12,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 6,
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  searchInputInner: {
+    flex: 1,
+    height: "100%",
     fontSize: 14
+  },
+  searchClearBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  selectScopeBanner: {
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth
+  },
+  selectScopeText: {
+    fontSize: 12,
+    fontWeight: "600"
   },
   subTabRow: {
     paddingHorizontal: 16,
